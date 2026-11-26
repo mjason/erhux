@@ -1,0 +1,142 @@
+import Foundation
+import Observation
+import SwiftTerm
+
+@MainActor
+@Observable
+final class TerminalSession: Identifiable, TerminalViewDelegate {
+    enum State: Equatable {
+        case idle, connecting, attached, disconnecting, failed(String)
+
+        var canConnect: Bool {
+            switch self {
+            case .idle, .failed: true
+            default: false
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .idle: "未连接"
+            case .connecting: "正在连接"
+            case .attached: "已连接"
+            case .disconnecting: "正在分离"
+            case .failed: "连接中断"
+            }
+        }
+    }
+
+    let id = UUID()
+    let name: String
+    let terminal: MetalTerminalView
+    var state = State.idle
+    var renderer = ""
+    private(set) var operations: [RemoteOperation] = []
+    private(set) var clientName = ""
+    private(set) var profile: ServerProfile?
+    private var connection: ErhuConnection?
+    private var connectionID = UUID()
+    private var grid = TerminalGrid(columns: 80, rows: 24)
+    private var closing = false
+    private var detachLifetime: TerminalSession?
+
+    init(name: String) {
+        self.name = name
+        terminal = MetalTerminalView(frame: .init(x: 0, y: 0, width: 720, height: 440), font: nil)
+        WorkspaceTheme.configure(terminal)
+        terminal.terminalDelegate = self
+        terminal.onRenderer = { [weak self] name in
+            DispatchQueue.main.async { self?.renderer = name }
+        }
+    }
+
+    func connect(profile: ServerProfile, token: Data) {
+        connection?.disconnect()
+        connectionID = UUID()
+        let currentID = connectionID
+        terminal.feed(text: "\u{1b}c")
+        self.profile = profile
+        state = .connecting
+        let screen = terminal.terminalDimensions
+        grid = TerminalGrid(columns: screen.cols, rows: screen.rows)
+        let connection = ErhuConnection(profile: profile, token: token,
+                                        request: .terminal(name: name == "main" ? "" : name, grid: grid)) { [weak self] event in
+            DispatchQueue.main.async {
+                guard let self, self.connectionID == currentID else { return }
+                self.handle(event)
+            }
+        }
+        self.connection = connection
+        connection.start()
+    }
+
+    func disconnect() {
+        guard let connection else { return }
+        state = .disconnecting
+        connection.disconnect()
+    }
+
+    func close() {
+        guard connection != nil else { return }
+        closing = true
+        detachLifetime = self
+        disconnect()
+    }
+
+    private func handle(_ event: ErhuConnection.Event) {
+        switch event {
+        case .attached(let name):
+            if state != .disconnecting {
+                clientName = name
+                state = .attached
+                connection?.resize(grid)
+            }
+        case .output(let data):
+            if !closing { terminal.feed(byteArray: Array(data)[...]) }
+        case .operation(let operation):
+            if state == .attached, !closing { operations.append(operation) }
+            else { operation.reject() }
+        case .closed(let code):
+            state = code == 0 ? .idle : .failed("远端终端退出（\(code)）。")
+            finish()
+        case .failed(let error):
+            state = .failed(error.localizedDescription)
+            finish()
+        case .sessions:
+            break
+        }
+    }
+
+    func dequeueOperation() -> RemoteOperation? {
+        operations.isEmpty ? nil : operations.removeFirst()
+    }
+
+    private func finish() {
+        clientName = ""
+        operations.removeAll()
+        connection = nil
+        detachLifetime = nil
+    }
+
+    func sendKey(_ bytes: [UInt8]) { connection?.sendInput(Data(bytes)) }
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        guard newCols > 0, newRows > 0 else { return }
+        let size = TerminalGrid(columns: newCols, rows: newRows)
+        guard grid != size else { return }
+        grid = size
+        connection?.resize(grid)
+    }
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) { connection?.sendInput(Data(data)) }
+
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func scrolled(source: TerminalView, position: Double) {}
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+    func bell(source: TerminalView) {}
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {}
+    func clipboardCopy(source: TerminalView, content: Data) {}
+    func clipboardRead(source: TerminalView) -> Data? { nil }
+    func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+}

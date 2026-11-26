@@ -1,0 +1,539 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		01C9BD32844D182E3820E4FA /* ErhuProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */; };
+		05A78C9F53C04DF6566CAB1D /* PreviewWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */; };
+		0626E032BE921102AD982958 /* PreviewWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */; };
+		0926D08A57E5E2F3797F2979 /* ServerCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */; };
+		1BC543C583954418F06171EC /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D323ADA8F87E33417811B840 /* ConnectionSettings.swift */; };
+		219075957F990F489C08B5E4 /* NerdFonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */; };
+		254AE282D39CE0A966C5A60C /* ErhuXApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */; };
+		26CD90363DD2BC6E3744FE84 /* RemoteOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */; };
+		46378A8E1134B6AFC2C4BF26 /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22C72658601AA213E76AE9BD /* TerminalSurface.swift */; };
+		49A1B99E69A6265CB58A4218 /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
+		506191418BEA97988848021E /* RemoteOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */; };
+		591C7842B3B1E71B747CC1B8 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 2A028DF725E22C3711D4BA7D /* SwiftTerm */; };
+		69C877A8760128A4A6640711 /* ServerProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2048E1961C27AC5D07BB0477 /* ServerProfile.swift */; };
+		6B89F30CCAF41CCAEB1E7603 /* PreviewBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */; };
+		6D0433FD85F7D0F0050C36EA /* WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */; };
+		7AC4B4EFAB7FE6E2CB808D7F /* ServerProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2048E1961C27AC5D07BB0477 /* ServerProfile.swift */; };
+		85B9E99469665790D88D91EA /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22C72658601AA213E76AE9BD /* TerminalSurface.swift */; };
+		8743C77765CCECEBD659A9EB /* ErhuXApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */; };
+		995FBD1BB78C4B221AC96232 /* TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8982B5BB97F764C2B36570BA /* TerminalSession.swift */; };
+		9D166256B5047386DFACD2F4 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 8DB25673D9751E88F7B46043 /* SwiftTerm */; };
+		A6962F3AF15A51EDD45CAAF4 /* WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */; };
+		AA182B8BA9B9068BE681489C /* FileTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1774AC02342156483B0E773F /* FileTransfer.swift */; };
+		BD2247CA33A4E91D207099D4 /* ErhuProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */; };
+		C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */; };
+		CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
+		D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
+		E17C5F8AAE2BCEF24AC68089 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
+		E1F351197D579552DD6F982B /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D323ADA8F87E33417811B840 /* ConnectionSettings.swift */; };
+		EFDD85C1D8321BBE64A2E8A9 /* ServerCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */; };
+		F2C64E62A7DF9715A5E0F7CF /* OperationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684027EBF990EEABCBB299A3 /* OperationSheet.swift */; };
+		FBD7EDA8C3BD487090A2F4F5 /* PreviewBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */; };
+		FBF921B3CF9F4BC0F14DBD73 /* FileTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1774AC02342156483B0E773F /* FileTransfer.swift */; };
+		FD8C7429BBFA15CF29D7A072 /* OperationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684027EBF990EEABCBB299A3 /* OperationSheet.swift */; };
+		FE5C542BE1D75BB325DBAB22 /* TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8982B5BB97F764C2B36570BA /* TerminalSession.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuProtocol.swift; sourceTree = "<group>"; };
+		1774AC02342156483B0E773F /* FileTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransfer.swift; sourceTree = "<group>"; };
+		2048E1961C27AC5D07BB0477 /* ServerProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfile.swift; sourceTree = "<group>"; };
+		22C72658601AA213E76AE9BD /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
+		23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuConnection.swift; sourceTree = "<group>"; };
+		3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuXApp.swift; sourceTree = "<group>"; };
+		4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewWindow.swift; sourceTree = "<group>"; };
+		4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SymbolsNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
+		684027EBF990EEABCBB299A3 /* OperationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationSheet.swift; sourceTree = "<group>"; };
+		8982B5BB97F764C2B36570BA /* TerminalSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
+		89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewBridge.swift; sourceTree = "<group>"; };
+		8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteOperation.swift; sourceTree = "<group>"; };
+		A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
+		CA2A7CF788EA53B36EFF85C6 /* ErhuX-iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ErhuX-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D323ADA8F87E33417811B840 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
+		D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "NerdFonts-LICENSE.txt"; sourceTree = "<group>"; };
+		D8BFB363EF092049C480BF2A /* ErhuX-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ErhuX-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCatalog.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		93A1903B503C404E8C9D6DCB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9D166256B5047386DFACD2F4 /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F9A83F377AD410D7180C8C11 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				591C7842B3B1E71B747CC1B8 /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		05FD8D5BF71A9CFA865CAC27 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				CA2A7CF788EA53B36EFF85C6 /* ErhuX-iOS.app */,
+				D8BFB363EF092049C480BF2A /* ErhuX-macOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E30AC0FA3AECABD91FAC6847 = {
+			isa = PBXGroup;
+			children = (
+				EC4BA77A4D702378D2FC861A /* Resources */,
+				E9FEA80DD25679E3BDC3AC88 /* Sources */,
+				05FD8D5BF71A9CFA865CAC27 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E9FEA80DD25679E3BDC3AC88 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				D323ADA8F87E33417811B840 /* ConnectionSettings.swift */,
+				23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */,
+				1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */,
+				3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */,
+				1774AC02342156483B0E773F /* FileTransfer.swift */,
+				684027EBF990EEABCBB299A3 /* OperationSheet.swift */,
+				89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */,
+				4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */,
+				8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */,
+				FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */,
+				2048E1961C27AC5D07BB0477 /* ServerProfile.swift */,
+				8982B5BB97F764C2B36570BA /* TerminalSession.swift */,
+				22C72658601AA213E76AE9BD /* TerminalSurface.swift */,
+				A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		EC4BA77A4D702378D2FC861A /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */,
+				4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5905EADBA326F9DB47E91EAC /* ErhuX-iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2137D2C01F42709A2F7A75A2 /* Build configuration list for PBXNativeTarget "ErhuX-iOS" */;
+			buildPhases = (
+				3F67F98A5B80CD75D91ECCBF /* Sources */,
+				68B01043AA193CCDD8F8EA72 /* Resources */,
+				93A1903B503C404E8C9D6DCB /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "ErhuX-iOS";
+			packageProductDependencies = (
+				8DB25673D9751E88F7B46043 /* SwiftTerm */,
+			);
+			productName = "ErhuX-iOS";
+			productReference = CA2A7CF788EA53B36EFF85C6 /* ErhuX-iOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		75A8B1D39950EEB93DE57B5E /* ErhuX-macOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 63CBCC8005F131FBE01FD042 /* Build configuration list for PBXNativeTarget "ErhuX-macOS" */;
+			buildPhases = (
+				7983A4D1C2939BA96CB0FF99 /* Sources */,
+				21A3C2BA38CF0A86221DDACF /* Resources */,
+				F9A83F377AD410D7180C8C11 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "ErhuX-macOS";
+			packageProductDependencies = (
+				2A028DF725E22C3711D4BA7D /* SwiftTerm */,
+			);
+			productName = "ErhuX-macOS";
+			productReference = D8BFB363EF092049C480BF2A /* ErhuX-macOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F5A7A5EE7F4F8EC492FA5DFF /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					5905EADBA326F9DB47E91EAC = {
+						ProvisioningStyle = Automatic;
+					};
+					75A8B1D39950EEB93DE57B5E = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 356E378BFE8A7B05054A22DE /* Build configuration list for PBXProject "ErhuX" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = E30AC0FA3AECABD91FAC6847;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 05FD8D5BF71A9CFA865CAC27 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				75A8B1D39950EEB93DE57B5E /* ErhuX-macOS */,
+				5905EADBA326F9DB47E91EAC /* ErhuX-iOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		21A3C2BA38CF0A86221DDACF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				219075957F990F489C08B5E4 /* NerdFonts-LICENSE.txt in Resources */,
+				CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		68B01043AA193CCDD8F8EA72 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */,
+				E17C5F8AAE2BCEF24AC68089 /* SymbolsNerdFontMono-Regular.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3F67F98A5B80CD75D91ECCBF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1BC543C583954418F06171EC /* ConnectionSettings.swift in Sources */,
+				49A1B99E69A6265CB58A4218 /* ErhuConnection.swift in Sources */,
+				BD2247CA33A4E91D207099D4 /* ErhuProtocol.swift in Sources */,
+				254AE282D39CE0A966C5A60C /* ErhuXApp.swift in Sources */,
+				AA182B8BA9B9068BE681489C /* FileTransfer.swift in Sources */,
+				FD8C7429BBFA15CF29D7A072 /* OperationSheet.swift in Sources */,
+				6B89F30CCAF41CCAEB1E7603 /* PreviewBridge.swift in Sources */,
+				0626E032BE921102AD982958 /* PreviewWindow.swift in Sources */,
+				506191418BEA97988848021E /* RemoteOperation.swift in Sources */,
+				EFDD85C1D8321BBE64A2E8A9 /* ServerCatalog.swift in Sources */,
+				69C877A8760128A4A6640711 /* ServerProfile.swift in Sources */,
+				995FBD1BB78C4B221AC96232 /* TerminalSession.swift in Sources */,
+				46378A8E1134B6AFC2C4BF26 /* TerminalSurface.swift in Sources */,
+				A6962F3AF15A51EDD45CAAF4 /* WorkspaceView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7983A4D1C2939BA96CB0FF99 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1F351197D579552DD6F982B /* ConnectionSettings.swift in Sources */,
+				D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */,
+				01C9BD32844D182E3820E4FA /* ErhuProtocol.swift in Sources */,
+				8743C77765CCECEBD659A9EB /* ErhuXApp.swift in Sources */,
+				FBF921B3CF9F4BC0F14DBD73 /* FileTransfer.swift in Sources */,
+				F2C64E62A7DF9715A5E0F7CF /* OperationSheet.swift in Sources */,
+				FBD7EDA8C3BD487090A2F4F5 /* PreviewBridge.swift in Sources */,
+				05A78C9F53C04DF6566CAB1D /* PreviewWindow.swift in Sources */,
+				26CD90363DD2BC6E3744FE84 /* RemoteOperation.swift in Sources */,
+				0926D08A57E5E2F3797F2979 /* ServerCatalog.swift in Sources */,
+				7AC4B4EFAB7FE6E2CB808D7F /* ServerProfile.swift in Sources */,
+				FE5C542BE1D75BB325DBAB22 /* TerminalSession.swift in Sources */,
+				85B9E99469665790D88D91EA /* TerminalSurface.swift in Sources */,
+				6D0433FD85F7D0F0050C36EA /* WorkspaceView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0B0293B1A2CEFBAC1ADBC6AF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "ErhuX connects to your Erhu server on the local network.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2900B9F5E62E0B94A8F6EB4C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = ErhuX;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.erhux.client;
+				PRODUCT_NAME = ErhuX;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		455592C4C6E2F0D5D908C35B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = ErhuX;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.erhux.client;
+				PRODUCT_NAME = ErhuX;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		54AE062167283EE70DF15574 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		5E8E66B698036096C0AD2B77 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "ErhuX connects to your Erhu server on the local network.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		EB087899F2BD2BC0C8774DAA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2137D2C01F42709A2F7A75A2 /* Build configuration list for PBXNativeTarget "ErhuX-iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0B0293B1A2CEFBAC1ADBC6AF /* Debug */,
+				5E8E66B698036096C0AD2B77 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		356E378BFE8A7B05054A22DE /* Build configuration list for PBXProject "ErhuX" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2900B9F5E62E0B94A8F6EB4C /* Debug */,
+				455592C4C6E2F0D5D908C35B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		63CBCC8005F131FBE01FD042 /* Build configuration list for PBXNativeTarget "ErhuX-macOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EB087899F2BD2BC0C8774DAA /* Debug */,
+				54AE062167283EE70DF15574 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.99.4;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		2A028DF725E22C3711D4BA7D /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+		8DB25673D9751E88F7B46043 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F5A7A5EE7F4F8EC492FA5DFF /* Project object */;
+}
