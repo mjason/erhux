@@ -32,9 +32,11 @@
 		BD2247CA33A4E91D207099D4 /* ErhuProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */; };
 		C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */; };
 		CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
+		D14DAA9D6A688B9A318CA0D3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
 		D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
 		E17C5F8AAE2BCEF24AC68089 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
 		E1F351197D579552DD6F982B /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D323ADA8F87E33417811B840 /* ConnectionSettings.swift */; };
+		E9FD6EF4287CD2CE88B5CB27 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
 		EFDD85C1D8321BBE64A2E8A9 /* ServerCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */; };
 		F2C64E62A7DF9715A5E0F7CF /* OperationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684027EBF990EEABCBB299A3 /* OperationSheet.swift */; };
 		FBD7EDA8C3BD487090A2F4F5 /* PreviewBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */; };
@@ -58,6 +60,7 @@
 		8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteOperation.swift; sourceTree = "<group>"; };
 		A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
 		CA2A7CF788EA53B36EFF85C6 /* ErhuX-iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ErhuX-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC39ACA7A46CAFE04B91164D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D323ADA8F87E33417811B840 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
 		D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "NerdFonts-LICENSE.txt"; sourceTree = "<group>"; };
 		D8BFB363EF092049C480BF2A /* ErhuX-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ErhuX-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -126,6 +129,7 @@
 		EC4BA77A4D702378D2FC861A /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				CC39ACA7A46CAFE04B91164D /* Assets.xcassets */,
 				D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */,
 				4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */,
 			);
@@ -220,6 +224,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E9FD6EF4287CD2CE88B5CB27 /* Assets.xcassets in Resources */,
 				219075957F990F489C08B5E4 /* NerdFonts-LICENSE.txt in Resources */,
 				CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */,
 			);
@@ -229,6 +234,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D14DAA9D6A688B9A318CA0D3 /* Assets.xcassets in Resources */,
 				C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */,
 				E17C5F8AAE2BCEF24AC68089 /* SymbolsNerdFontMono-Regular.ttf in Resources */,
 			);
@@ -303,6 +309,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -374,6 +381,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
