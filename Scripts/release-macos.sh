@@ -84,7 +84,11 @@ fi
 app="$output/export/ErhuX.app"
 codesign --verify --deep --strict "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep '^Authority=Developer ID Application:'
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/ErhuX"
+architectures=$(lipo -archs "$app/Contents/MacOS/ErhuX")
+if [[ " $architectures " != *" arm64 "* || " $architectures " != *" x86_64 "* ]]; then
+    echo "Expected arm64 and x86_64 in ErhuX, got: $architectures" >&2
+    exit 1
+fi
 
 if [[ $destination == export ]] && ! xcrun stapler validate "$app"; then
     notary_zip="$output/ErhuX-for-notarization.zip"
