@@ -20,6 +20,9 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
     exactVersion: 1.99.4
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 targets:
   ErhuX-macOS:
     type: application
@@ -27,8 +30,10 @@ targets:
     sources: [Sources, Resources]
     dependencies:
       - package: SwiftTerm
+      - package: Sparkle
     settings:
       base:
+        INFOPLIST_FILE: Config/Info-macOS.plist
         ENABLE_HARDENED_RUNTIME: YES
   ErhuX-iOS:
     type: application

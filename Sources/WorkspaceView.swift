@@ -82,7 +82,30 @@ struct WorkspaceView: View {
         }
         .navigationTitle(session.name == "main" ? server.displayName : "\(server.displayName) · \(session.name)")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { serverMenu }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if session.state == .attached {
+                    Button(action: session.takeOverDisplay) {
+                        if session.takingOver {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        }
+                    }
+                    .disabled(session.takingOver)
+                    .accessibilityLabel(session.takingOver ? "接管中" : "接管")
+                    .accessibilityHint("分离同一会话的其他远程客户端，并按当前屏幕重绘")
+                    .help("接管当前会话并重绘")
+                }
+                serverMenu
+            }
+        }
+        .alert("接管失败", isPresented: Binding(
+            get: { session.takeoverError != nil },
+            set: { if !$0 { session.takeoverError = nil } }
+        )) {
+            Button("好", role: .cancel) { session.takeoverError = nil }
+        } message: {
+            Text(session.takeoverError ?? "")
         }
         .foregroundStyle(WorkspaceTheme.text)
         .preferredColorScheme(.dark)
@@ -217,7 +240,7 @@ struct WorkspaceView: View {
 
     private var status: some View {
         HStack(spacing: 11) {
-            Label(session.state.label, systemImage: session.state == .attached ? "link" : "link.badge.plus")
+            Label(session.takeoverNotice ?? session.state.label, systemImage: session.state == .attached ? "link" : "link.badge.plus")
                 .foregroundStyle(session.state == .attached ? WorkspaceTheme.online : WorkspaceTheme.secondary)
             if !session.renderer.isEmpty {
                 Divider().frame(height: 10)
@@ -236,39 +259,7 @@ struct WorkspaceView: View {
 
     #if os(iOS)
     private var terminalKeys: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 0) {
-                Button {
-                    if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
-                    else { _ = session.terminal.becomeFirstResponder() }
-                } label: {
-                    Image(systemName: "keyboard")
-                        .frame(minWidth: 42, minHeight: 44)
-                }
-                .accessibilityLabel("显示或隐藏键盘")
-                terminalKey("SPC", accessibility: "SPC 菜单，Control D") { session.sendKey([4]) }
-                terminalKey("Esc", accessibility: "Escape") { session.sendKey([27]) }
-                terminalKey("Tab", accessibility: "Tab") { session.sendKey([9]) }
-                terminalKey("^C", accessibility: "Control C") { session.sendKey([3]) }
-                terminalKey("←", accessibility: "左方向键", action: session.terminal.sendKeyLeft)
-                terminalKey("↑", accessibility: "上方向键", action: session.terminal.sendKeyUp)
-                terminalKey("↓", accessibility: "下方向键", action: session.terminal.sendKeyDown)
-                terminalKey("→", accessibility: "右方向键", action: session.terminal.sendKeyRight)
-            }
-            .padding(.horizontal, 6)
-        }
-        .scrollIndicators(.hidden)
-        .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .medium, design: .monospaced))
-        .glassPanel(in: Capsule())
-        .padding(.horizontal, 10)
-    }
-
-    private func terminalKey(_ label: String, accessibility: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label).frame(minWidth: 38, minHeight: 44)
-        }
-        .accessibilityLabel(accessibility)
+        TerminalKeyBar(session: session)
     }
     #endif
 
@@ -412,6 +403,99 @@ struct WorkspaceView: View {
         discovery = nil
     }
 }
+
+#if os(iOS)
+private struct TerminalKeyBar: View {
+    let session: TerminalSession
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
+
+    private struct Key: Identifiable {
+        let id: String
+        let accessibility: String
+        let systemImage: String?
+        let action: () -> Void
+
+        init(_ label: String, _ accessibility: String, systemImage: String? = nil, action: @escaping () -> Void) {
+            id = label
+            self.accessibility = accessibility
+            self.systemImage = systemImage
+            self.action = action
+        }
+    }
+
+    private var commands: [Key] {
+        [
+            Key("键盘", "显示或隐藏键盘", systemImage: "keyboard") {
+                if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
+                else { _ = session.terminal.becomeFirstResponder() }
+            },
+            Key("SPC", "SPC 菜单，Control D") { session.sendKey([4]) },
+            Key("Esc", "Escape") { session.sendKey([27]) },
+            Key("Tab", "Tab") { session.sendKey([9]) },
+            Key("^C", "Control C") { session.sendKey([3]) }
+        ]
+    }
+
+    private var arrows: [Key] {
+        [
+            Key("←", "左方向键", systemImage: "arrow.left", action: session.terminal.sendKeyLeft),
+            Key("↑", "上方向键", systemImage: "arrow.up", action: session.terminal.sendKeyUp),
+            Key("↓", "下方向键", systemImage: "arrow.down", action: session.terminal.sendKeyDown),
+            Key("→", "右方向键", systemImage: "arrow.right", action: session.terminal.sendKeyRight)
+        ]
+    }
+
+    var body: some View {
+        let commands = self.commands
+        let arrows = self.arrows
+        ViewThatFits(in: .horizontal) {
+            row(commands + arrows)
+            VStack(spacing: 1) {
+                row(commands)
+                row(arrows)
+            }
+            VStack(spacing: 1) {
+                row(Array(commands.prefix(3)))
+                row(Array(commands.dropFirst(3)))
+                row(arrows)
+            }
+            ScrollView(.horizontal) {
+                row(commands + arrows)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
+        .padding(4)
+        .glassPanel(in: RoundedRectangle(cornerRadius: 24))
+        .frame(maxWidth: 720)
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func row(_ keys: [Key]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(keys) { key in
+                Button(action: key.action) {
+                    Group {
+                        if let image = key.systemImage {
+                            Image(systemName: image)
+                        } else {
+                            Text(key.id)
+                        }
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 10)
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(key.accessibility)
+            }
+        }
+    }
+}
+#endif
 
 private extension View {
     @ViewBuilder

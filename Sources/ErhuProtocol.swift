@@ -9,6 +9,7 @@ enum ErhuError: LocalizedError {
     case unexpectedFrame
     case disconnected
     case timeout
+    case takenOver
     case server(String)
 
     var errorDescription: String? {
@@ -21,6 +22,7 @@ enum ErhuError: LocalizedError {
         case .unexpectedFrame: "收到了与当前连接状态不符的 Erhu 消息。"
         case .disconnected: "远端连接已关闭。"
         case .timeout: "连接超时。请检查服务器地址、UDP 端口和本地网络权限。"
+        case .takenOver: "会话已被另一台设备接管。可手动重新连接。"
         case .server(let message): message
         }
     }
@@ -31,6 +33,7 @@ struct ErhuFrame: Sendable {
 
     enum Kind: UInt8, Sendable {
         case attach = 1, ready, input, output, resize, detach, exit, error, listSessions, sessionList
+        case attachWithInputMethod = 11, inputMethod, takeover, takeoverResult
         case offer = 17, accept, entry, data, done, operationError, fetch, resource
     }
 
@@ -45,11 +48,18 @@ struct ErhuFrame: Sendable {
         return result
     }
 
-    static func attach(token: Data, size: TerminalGrid, name: String) -> Self {
+    static func attach(token: Data, size: TerminalGrid, name: String, inputMethod: Bool = false) -> Self {
         var payload = token
         payload.append(size.encoded)
         payload.append(contentsOf: name.utf8)
-        return Self(kind: .attach, payload: payload)
+        return Self(kind: inputMethod ? .attachWithInputMethod : .attach, payload: payload)
+    }
+
+    static func takeover(id: UInt32, grid: TerminalGrid) -> Self {
+        var encodedID = id.bigEndian
+        var payload = withUnsafeBytes(of: &encodedID) { Data($0) }
+        payload.append(grid.encoded)
+        return Self(kind: .takeover, payload: payload)
     }
 
     struct Decoder {
@@ -72,6 +82,43 @@ struct ErhuFrame: Sendable {
             buffer.removeSubrange(buffer.startIndex..<cursor)
             return frames
         }
+    }
+}
+
+struct TakeoverResult: Sendable {
+    static let peerCloseCode: UInt64 = 0x4552
+    let id: UInt32
+    let detached: UInt16
+    let error: String?
+
+    init(payload: Data) throws {
+        guard payload.count >= 7 else { throw ErhuError.invalidFrame }
+        id = payload.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let fields = payload.dropFirst(4)
+        detached = fields.dropFirst().prefix(2).reduce(UInt16(0)) { ($0 << 8) | UInt16($1) }
+        let tail = fields.dropFirst(3)
+        switch fields.first {
+        case 0 where tail.isEmpty: error = nil
+        case 1 where !tail.isEmpty && detached == 0:
+            guard let message = String(data: tail, encoding: .utf8) else { throw ErhuError.invalidFrame }
+            error = message
+        default: throw ErhuError.invalidFrame
+        }
+    }
+}
+
+struct InputMethodEvent: Equatable, Sendable {
+    enum Action: UInt8, Sendable { case restore = 0, ascii = 1 }
+    let action: Action
+    let scope: Data
+
+    init(payload: Data) throws {
+        guard payload.count == 33, let first = payload.first, let action = Action(rawValue: first),
+              payload.dropFirst().allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else {
+            throw ErhuError.invalidFrame
+        }
+        self.action = action
+        scope = Data(payload.dropFirst())
     }
 }
 

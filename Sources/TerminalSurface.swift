@@ -109,6 +109,11 @@ final class MetalTerminalView: TerminalView {
     private var attemptedMetal = false
 
     #if os(macOS)
+    private lazy var spcInputSource = SPCInputSource(terminal: self)
+
+    func handleSPCInputSource(_ event: InputMethodEvent) { spcInputSource.handle(event) }
+    func resetSPCInputSource() { spcInputSource.reset() }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {
@@ -121,6 +126,8 @@ final class MetalTerminalView: TerminalView {
             }
             activateMetal()
             window.makeFirstResponder(self)
+        } else {
+            resetSPCInputSource()
         }
     }
     #else

@@ -12,6 +12,9 @@ final class ErhuConnection: @unchecked Sendable {
     enum Event {
         case attached(client: String)
         case output(Data)
+        case inputMethod(InputMethodEvent)
+        case takeoverCompleted(detached: UInt16)
+        case takeoverFailed(String)
         case sessions(SessionList)
         case operation(RemoteOperation)
         case closed(Int32)
@@ -32,26 +35,36 @@ final class ErhuConnection: @unchecked Sendable {
     private let report: @Sendable (Event) -> Void
     private var decoder = ErhuFrame.Decoder()
     private var deadline: DispatchWorkItem?
+    private var nextTakeoverID: UInt32 = 0
+    private var pendingTakeover: (id: UInt32, timeout: DispatchWorkItem)?
     private var attached = false
     private var detaching = false
     private var ended = false
+    private var negotiatesInputMethod: Bool
+    private var sawAttachResponse = false
 
-    init(profile: ServerProfile, token: Data, request: Request, report: @escaping @Sendable (Event) -> Void) {
+    init(profile: ServerProfile, token: Data, request: Request, inputMethod: Bool = false,
+         report: @escaping @Sendable (Event) -> Void) {
         self.request = request
         self.token = token
         self.report = report
 
         self.profile = profile
+        self.negotiatesInputMethod = inputMethod
     }
 
     func start() {
         queue.async { [self] in
-            scheduleTimeout(seconds: 15)
-            if #available(macOS 26, iOS 26, *), case .terminal = request {
-                startTunnel()
-            } else {
-                startStream()
-            }
+            startTransport()
+        }
+    }
+
+    private func startTransport() {
+        scheduleTimeout(seconds: 15)
+        if #available(macOS 26, iOS 26, *), case .terminal = request {
+            startTunnel()
+        } else {
+            startStream()
         }
     }
 
@@ -72,11 +85,33 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
+    func takeOver(_ grid: TerminalGrid) {
+        queue.async { [self] in
+            guard attached, !detaching, !ended else {
+                report(.takeoverFailed(ErhuError.disconnected.localizedDescription))
+                return
+            }
+            guard pendingTakeover == nil else { return }
+            nextTakeoverID &+= 1
+            let id = nextTakeoverID
+            let timeout = DispatchWorkItem { [weak self] in
+                guard let self, self.pendingTakeover?.id == id else { return }
+                self.pendingTakeover = nil
+                self.report(.takeoverFailed("服务端没有确认接管结果。"))
+            }
+            pendingTakeover = (id, timeout)
+            send(.takeover(id: id, grid: grid))
+            queue.asyncAfter(deadline: .now() + .seconds(8), execute: timeout)
+        }
+    }
+
     func disconnect() {
         queue.async { [self] in
             guard !detaching, !ended else { return }
             guard attached else { end(.closed(0)); return }
             detaching = true
+            pendingTakeover?.timeout.cancel()
+            pendingTakeover = nil
             scheduleTimeout(seconds: 4)
             send(ErhuFrame(kind: .detach), finish: true)
         }
@@ -99,21 +134,22 @@ final class ErhuConnection: @unchecked Sendable {
         let stream = NWConnection(to: profile.quicEndpoint, using: NWParameters(quic: options))
         self.stream = stream
         stream.stateUpdateHandler = { [weak self, weak stream] state in
-            guard let self, let stream else { return }
+            guard let self, let stream, self.stream === stream else { return }
             switch state {
             case .ready:
                 if let metadata = stream.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata {
                     metadata.keepAlive = .seconds(10)
                 }
                 switch self.request {
-                case .terminal(let name, let grid): self.send(.attach(token: self.token, size: grid, name: name))
+                case .terminal(let name, let grid):
+                    self.send(.attach(token: self.token, size: grid, name: name, inputMethod: self.negotiatesInputMethod))
                 case .sessions: self.send(ErhuFrame(kind: .listSessions, payload: self.token), finish: true)
                 }
                 self.receive()
             case .failed(let error):
-                self.end(.failed(error))
+                self.end(.failed(self.transportError(error, from: stream)))
             case .cancelled:
-                self.end(.failed(ErhuError.disconnected))
+                self.end(.failed(self.transportError(ErhuError.disconnected, from: stream)))
             default:
                 break
             }
@@ -126,15 +162,17 @@ final class ErhuConnection: @unchecked Sendable {
             outbound.yield(TunnelWrite(frame: frame, finish: finish))
             return
         }
-        stream?.send(content: frame.encoded, contentContext: finish ? .finalMessage : .defaultMessage,
-                     isComplete: true, completion: .contentProcessed { [weak self] error in
-            if let error { self?.end(.failed(error)) }
+        guard let stream else { return }
+        stream.send(content: frame.encoded, contentContext: finish ? .finalMessage : .defaultMessage,
+                    isComplete: true, completion: .contentProcessed { [weak self, weak stream] error in
+            if let self, let stream, self.stream === stream, let error { self.end(.failed(self.transportError(error, from: stream))) }
         })
     }
 
     private func receive() {
-        stream?.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { [weak self] data, _, complete, error in
-            guard let self, !self.ended else { return }
+        guard let stream else { return }
+        stream.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { [weak self, weak stream] data, _, complete, error in
+            guard let self, let stream, self.stream === stream, !self.ended else { return }
             do {
                 if let data {
                     for frame in try self.decoder.append(data) {
@@ -143,12 +181,23 @@ final class ErhuConnection: @unchecked Sendable {
                     }
                 }
                 if let error { throw error }
-                if complete { throw self.decoder.hasRemainder ? ErhuError.invalidFrame : ErhuError.disconnected }
+                if complete {
+                    if self.decoder.hasRemainder { throw ErhuError.invalidFrame }
+                    self.attachmentStreamEnded(error: self.transportError(ErhuError.disconnected, from: stream))
+                    return
+                }
                 self.receive()
             } catch {
-                self.end(.failed(error))
+                let failure = self.transportError(error, from: stream)
+                if self.isPeerClose(error) { self.attachmentStreamEnded(error: failure) }
+                else { self.end(.failed(failure)) }
             }
         }
+    }
+
+    private func transportError(_ error: Error, from stream: NWConnection) -> Error {
+        let metadata = stream.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
+        return metadata?.applicationError.code == TakeoverResult.peerCloseCode ? ErhuError.takenOver : error
     }
 
     @available(macOS 26, iOS 26, *)
@@ -158,6 +207,7 @@ final class ErhuConnection: @unchecked Sendable {
         let profile = self.profile
         let token = self.token
         let request = self.request
+        let inputMethod = negotiatesInputMethod
         let onOffer: @Sendable (RemoteOperation) -> Void = { [weak self] operation in
             guard let self else { operation.reject(); return }
             self.queue.async { [weak self] in
@@ -174,6 +224,7 @@ final class ErhuConnection: @unchecked Sendable {
                     evaluateErhuTrust(trust, profile: profile)
                 }
             }
+            var startedAttach = false
             do {
                 try await withThrowingTaskGroup(of: Void.self) { tasks in
                     tasks.addTask {
@@ -185,7 +236,8 @@ final class ErhuConnection: @unchecked Sendable {
                     let stream = try await tunnel.openStream()
                     tunnel.keepalive = .seconds(10)
                     guard case .terminal(let name, let grid) = request else { throw ErhuError.unexpectedFrame }
-                    try await stream.send(ErhuFrame.attach(token: token, size: grid, name: name).encoded)
+                    startedAttach = true
+                    try await stream.send(ErhuFrame.attach(token: token, size: grid, name: name, inputMethod: inputMethod).encoded)
                     tasks.addTask {
                         for await write in writes {
                             try await stream.send(write.frame.encoded, endOfStream: write.finish)
@@ -200,19 +252,56 @@ final class ErhuConnection: @unchecked Sendable {
                                 self.queue.async { [weak self] in self?.handleTunnelFrames(frames) }
                             }
                             if message.metadata.endOfStream || message.content.isEmpty {
-                                throw parser.hasRemainder ? ErhuError.invalidFrame : ErhuError.disconnected
+                                if parser.hasRemainder { throw ErhuError.invalidFrame }
+                                throw CleanStreamEnd()
                             }
                         }
                     }
                     defer { tasks.cancelAll() }
                     _ = try await tasks.next()
                 }
+                throw CleanStreamEnd()
             } catch {
                 if let self {
-                    self.queue.async { [weak self] in self?.end(.failed(error)) }
+                    let closedBeforeResponse = startedAttach && (error is CleanStreamEnd || self.isPeerClose(error))
+                    let takenOver = tunnel.applicationError.code == TakeoverResult.peerCloseCode
+                    self.queue.async { [weak self] in
+                        if takenOver {
+                            self?.end(.failed(ErhuError.takenOver))
+                        } else if closedBeforeResponse {
+                            self?.attachmentStreamEnded(error: error is CleanStreamEnd ? ErhuError.disconnected : error)
+                        } else {
+                            self?.end(.failed(error))
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private struct CleanStreamEnd: Error {}
+
+    private func isPeerClose(_ error: Error) -> Bool {
+        guard let error = error as? NWError, case .posix(let code) = error else { return false }
+        return code == .ENOTCONN || code == .ECONNRESET || code == .ECONNABORTED
+    }
+
+    private func attachmentStreamEnded(error: Error = ErhuError.disconnected) {
+        guard !ended else { return }
+        // Code 11 is unknown to old servers. Retry once only after TLS/attach and before any response.
+        guard negotiatesInputMethod, !attached, !sawAttachResponse else {
+            end(.failed(error))
+            return
+        }
+        negotiatesInputMethod = false
+        let oldStream = stream
+        stream = nil
+        oldStream?.cancel()
+        outbound?.finish()
+        outbound = nil
+        tunnelTask = nil
+        decoder = ErhuFrame.Decoder()
+        startTransport()
     }
 
     private func handleTunnelFrames(_ frames: [ErhuFrame]) {
@@ -224,6 +313,7 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     private func handle(_ frame: ErhuFrame) throws {
+        sawAttachResponse = true
         if frame.kind == .error {
             throw ErhuError.server(String(decoding: frame.payload, as: UTF8.self))
         }
@@ -236,6 +326,15 @@ final class ErhuConnection: @unchecked Sendable {
             report(.attached(client: String(decoding: frame.payload, as: UTF8.self)))
         case (.terminal, .output) where attached:
             report(.output(frame.payload))
+        case (.terminal, .takeoverResult) where attached:
+            let result = try TakeoverResult(payload: frame.payload)
+            guard pendingTakeover?.id == result.id else { return }
+            pendingTakeover?.timeout.cancel()
+            pendingTakeover = nil
+            if let error = result.error { report(.takeoverFailed(error)) }
+            else { report(.takeoverCompleted(detached: result.detached)) }
+        case (.terminal, .inputMethod) where attached && negotiatesInputMethod:
+            report(.inputMethod(try InputMethodEvent(payload: frame.payload)))
         case (.terminal, .exit) where attached && frame.payload.count == 4:
             let bits = frame.payload.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
             end(.closed(Int32(bitPattern: bits)))
@@ -248,6 +347,7 @@ final class ErhuConnection: @unchecked Sendable {
         guard !ended else { return }
         ended = true
         deadline?.cancel()
+        pendingTakeover?.timeout.cancel()
         outbound?.finish()
         tunnelTask?.cancel()
         stream?.cancel()
@@ -255,6 +355,7 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     deinit {
+        pendingTakeover?.timeout.cancel()
         outbound?.finish()
         tunnelTask?.cancel()
         stream?.cancel()

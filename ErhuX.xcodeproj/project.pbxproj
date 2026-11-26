@@ -34,11 +34,14 @@
 		CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
 		D14DAA9D6A688B9A318CA0D3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
 		D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
+		DA0576B8536EC8E4C9A5BCCF /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 178E6EB413753DAC59A958AC /* Sparkle */; };
 		E17C5F8AAE2BCEF24AC68089 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
 		E1F351197D579552DD6F982B /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D323ADA8F87E33417811B840 /* ConnectionSettings.swift */; };
 		E9FD6EF4287CD2CE88B5CB27 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
+		EBF9073D26E5A1D4899C8EFE /* SPCInputSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364CF6621D3708DA6111E4AC /* SPCInputSource.swift */; };
 		EFDD85C1D8321BBE64A2E8A9 /* ServerCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */; };
 		F2C64E62A7DF9715A5E0F7CF /* OperationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684027EBF990EEABCBB299A3 /* OperationSheet.swift */; };
+		F7EBAE58023D24BE702F0F70 /* SPCInputSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364CF6621D3708DA6111E4AC /* SPCInputSource.swift */; };
 		FBD7EDA8C3BD487090A2F4F5 /* PreviewBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */; };
 		FBF921B3CF9F4BC0F14DBD73 /* FileTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1774AC02342156483B0E773F /* FileTransfer.swift */; };
 		FD8C7429BBFA15CF29D7A072 /* OperationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684027EBF990EEABCBB299A3 /* OperationSheet.swift */; };
@@ -51,6 +54,7 @@
 		2048E1961C27AC5D07BB0477 /* ServerProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfile.swift; sourceTree = "<group>"; };
 		22C72658601AA213E76AE9BD /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
 		23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuConnection.swift; sourceTree = "<group>"; };
+		364CF6621D3708DA6111E4AC /* SPCInputSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SPCInputSource.swift; sourceTree = "<group>"; };
 		3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuXApp.swift; sourceTree = "<group>"; };
 		4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewWindow.swift; sourceTree = "<group>"; };
 		4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SymbolsNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
@@ -81,6 +85,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				591C7842B3B1E71B747CC1B8 /* SwiftTerm in Frameworks */,
+				DA0576B8536EC8E4C9A5BCCF /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +124,7 @@
 				8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */,
 				FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */,
 				2048E1961C27AC5D07BB0477 /* ServerProfile.swift */,
+				364CF6621D3708DA6111E4AC /* SPCInputSource.swift */,
 				8982B5BB97F764C2B36570BA /* TerminalSession.swift */,
 				22C72658601AA213E76AE9BD /* TerminalSurface.swift */,
 				A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */,
@@ -174,6 +180,7 @@
 			name = "ErhuX-macOS";
 			packageProductDependencies = (
 				2A028DF725E22C3711D4BA7D /* SwiftTerm */,
+				178E6EB413753DAC59A958AC /* Sparkle */,
 			);
 			productName = "ErhuX-macOS";
 			productReference = D8BFB363EF092049C480BF2A /* ErhuX-macOS.app */;
@@ -206,6 +213,7 @@
 			mainGroup = E30AC0FA3AECABD91FAC6847;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				625FB1966EC1FD7491A4A8C5 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -256,6 +264,7 @@
 				6B89F30CCAF41CCAEB1E7603 /* PreviewBridge.swift in Sources */,
 				0626E032BE921102AD982958 /* PreviewWindow.swift in Sources */,
 				506191418BEA97988848021E /* RemoteOperation.swift in Sources */,
+				EBF9073D26E5A1D4899C8EFE /* SPCInputSource.swift in Sources */,
 				EFDD85C1D8321BBE64A2E8A9 /* ServerCatalog.swift in Sources */,
 				69C877A8760128A4A6640711 /* ServerProfile.swift in Sources */,
 				995FBD1BB78C4B221AC96232 /* TerminalSession.swift in Sources */,
@@ -277,6 +286,7 @@
 				FBD7EDA8C3BD487090A2F4F5 /* PreviewBridge.swift in Sources */,
 				05A78C9F53C04DF6566CAB1D /* PreviewWindow.swift in Sources */,
 				26CD90363DD2BC6E3744FE84 /* RemoteOperation.swift in Sources */,
+				F7EBAE58023D24BE702F0F70 /* SPCInputSource.swift in Sources */,
 				0926D08A57E5E2F3797F2979 /* ServerCatalog.swift in Sources */,
 				7AC4B4EFAB7FE6E2CB808D7F /* ServerProfile.swift in Sources */,
 				FE5C542BE1D75BB325DBAB22 /* TerminalSession.swift in Sources */,
@@ -448,6 +458,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Config/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -479,6 +490,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Config/Info-macOS.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -528,9 +540,22 @@
 				version = 1.99.4;
 			};
 		};
+		625FB1966EC1FD7491A4A8C5 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		178E6EB413753DAC59A958AC /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 625FB1966EC1FD7491A4A8C5 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
 		2A028DF725E22C3711D4BA7D /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */;

@@ -97,6 +97,14 @@ private struct ConnectionSettings: View {
                     .keyboardType(.numberPad)
                     #endif
             }
+            #if os(macOS)
+            Section("终端") {
+                Toggle("SPC 自动切换输入法", isOn: Binding(
+                    get: { server.profile.usesSPCInputMethod },
+                    set: { server.profile.spcInputMethod = $0 }
+                ))
+            }
+            #endif
             Section("认证") {
                 SecureField("64 位十六进制访问令牌", text: $token)
                 Button(server.profile.certificateChain.isEmpty ? "导入 CA 证书" : "替换 CA 证书",

@@ -31,6 +31,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     let terminal: MetalTerminalView
     var state = State.idle
     var renderer = ""
+    private(set) var takingOver = false
+    var takeoverError: String?
+    private(set) var takeoverNotice: String?
+    private var takeoverNoticeTask: Task<Void, Never>?
     private(set) var operations: [RemoteOperation] = []
     private(set) var clientName = ""
     private(set) var profile: ServerProfile?
@@ -51,6 +55,12 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func connect(profile: ServerProfile, token: Data) {
+        #if os(macOS)
+        terminal.resetSPCInputSource()
+        let inputMethod = profile.usesSPCInputMethod
+        #else
+        let inputMethod = false
+        #endif
         connection?.disconnect()
         connectionID = UUID()
         let currentID = connectionID
@@ -60,7 +70,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         let screen = terminal.terminalDimensions
         grid = TerminalGrid(columns: screen.cols, rows: screen.rows)
         let connection = ErhuConnection(profile: profile, token: token,
-                                        request: .terminal(name: name == "main" ? "" : name, grid: grid)) { [weak self] event in
+                                        request: .terminal(name: name == "main" ? "" : name, grid: grid),
+                                        inputMethod: inputMethod) { [weak self] event in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == currentID else { return }
                 self.handle(event)
@@ -71,6 +82,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func disconnect() {
+        #if os(macOS)
+        terminal.resetSPCInputSource()
+        #endif
         guard let connection else { return }
         state = .disconnecting
         connection.disconnect()
@@ -93,6 +107,23 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             }
         case .output(let data):
             if !closing { terminal.feed(byteArray: Array(data)[...]) }
+        case .inputMethod(let event):
+            #if os(macOS)
+            if state == .attached, !closing { terminal.handleSPCInputSource(event) }
+            #endif
+        case .takeoverCompleted(let detached):
+            takingOver = false
+            terminal.scroll(toPosition: 1)
+            terminal.requestRedraw()
+            takeoverNotice = detached == 0 ? "已接管" : "已接管 · 已分离 \(detached) 台"
+            takeoverNoticeTask?.cancel()
+            takeoverNoticeTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { self?.takeoverNotice = nil }
+            }
+        case .takeoverFailed(let message):
+            takingOver = false
+            takeoverError = message
         case .operation(let operation):
             if state == .attached, !closing { operations.append(operation) }
             else { operation.reject() }
@@ -112,10 +143,31 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     private func finish() {
+        #if os(macOS)
+        terminal.resetSPCInputSource()
+        #endif
+        takingOver = false
+        takeoverNoticeTask?.cancel()
+        takeoverNotice = nil
         clientName = ""
         operations.removeAll()
         connection = nil
         detachLifetime = nil
+    }
+
+    func takeOverDisplay() {
+        guard state == .attached, !takingOver else { return }
+        takingOver = true
+        takeoverNotice = nil
+        takeoverNoticeTask?.cancel()
+        let dimensions = terminal.terminalDimensions
+        grid = TerminalGrid(columns: dimensions.cols, rows: dimensions.rows)
+        terminal.scroll(toPosition: 1)
+        terminal.requestRedraw()
+        #if os(macOS)
+        terminal.window?.makeFirstResponder(terminal)
+        #endif
+        connection?.takeOver(grid)
     }
 
     func sendKey(_ bytes: [UInt8]) { connection?.sendInput(Data(bytes)) }

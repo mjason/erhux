@@ -5,6 +5,9 @@ struct ServerProfile: Codable, Equatable {
     var host = "192.168.2.70"
     var port: UInt16 = 28473
     var certificateChain: [Data] = []
+    var spcInputMethod: Bool?
+
+    var usesSPCInputMethod: Bool { spcInputMethod ?? true }
 
     private static let keychainService = "dev.erhux.client.access-token"
 
