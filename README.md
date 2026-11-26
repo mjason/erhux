@@ -12,18 +12,25 @@ ErhuX 是 macOS 和 iOS 的 Erhu 终端客户端。两个平台共用 `erhu/2` �
 
 在 GitHub Releases 下载并安装首个正式 macOS 版本。ErhuX 会定期检查更新，也可以从「ErhuX → 检查更新…」手动检查。
 
-每次发布前先把源代码推送到 `main`。发布机器需要 Xcode、已登录的 GitHub CLI、Apple Developer ID Application 签名权限，以及保存在登录钥匙串中、账户名为 `ErhuX` 的 Sparkle 签名密钥。换发布机器时，需要通过安全渠道迁移这把私钥。脚本默认使用 Xcode 已登录的 Apple 账户提交公证。也可以设置 `ERHUX_NOTARY_PROFILE`，使用由 `xcrun notarytool store-credentials` 创建的钥匙串凭据。
-
-从 [Sparkle Releases](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1) 下载并解压 `Sparkle-2.10.1.tar.xz`，然后运行下列命令。第二个数字是构建号，每次发布必须递增。
+每次发布前把源代码推送到 `main`。在 [Actions → Release macOS](https://github.com/mjason/erhux/actions/workflows/release-macos.yml) 点击 **Run workflow**，填写版本号和递增的构建号，并选择 `publish`。也可以从 GitHub CLI 触发。
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-export ERHUX_APPLE_TEAM=你的团队ID
-export SPARKLE_TOOLS=/path/to/Sparkle/bin
-./Scripts/release-macos.sh 0.1.0 1
+gh workflow run release-macos.yml --ref main -f version=0.1.1 -f build=2 -f mode=publish
 ```
 
-脚本校验 Developer ID 签名和公证票据，发布兼容 Apple Silicon 与 Intel 的 ZIP，然后提交并推送 Sparkle 更新源。更新源仅在 GitHub Release 创建成功后更新。若发布成功但最后的 Git 推送失败，先处理分支差异，再推送脚本生成的更新源提交。
+`verify` 验证 macOS 通用构建，不使用发布凭据。`sign` 验证 Developer ID 签名、Apple 公证和 Sparkle 签名。`publish` 还会发布兼容 Apple Silicon 与 Intel 的 ZIP，核对 GitHub 上的下载包摘要，并更新 Sparkle 更新源。这三种模式均只构建 macOS。
+
+签名和发布使用 GitHub 的 `macos-release` 环境。环境变量 `APPLE_TEAM_ID` 填 Apple Developer 团队 ID。签名凭据保存在该环境的 Secrets。
+
+| Secret | 内容 |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | 含私钥的 Developer ID Application `.p12` 的 Base64 |
+| `DEVELOPER_ID_P12_PASSWORD` | 上述 `.p12` 的导出密码 |
+| `NOTARY_API_KEY` | 用于公证的 App Store Connect 团队 API 私钥 `.p8` 文件内容 |
+| `NOTARY_KEY_ID` / `NOTARY_ISSUER_ID` | 上述 API 密钥的 Key ID 和 Issuer ID |
+| `SPARKLE_ED25519_PRIVATE_KEY` | 与现有版本内置公钥配对的 Sparkle 私钥 |
+
+如果 GitHub Release 已发布但更新源提交失败，可以从失败记录下载 `macos-release-recovery`，用该 ZIP 和 Sparkle 签名修复更新源。若 `main` 仍指向这次发布的源代码提交，从该提交运行 `Scripts/publish-macos.sh <版本> <构建号> <解压目录>` 即可重试，只会复用同一提交和摘要的 Release。
 
 ## 连接和切换
 
