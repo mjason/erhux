@@ -19,7 +19,8 @@ settings:
 packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
-    exactVersion: 1.99.4
+    # macOS Metal IME cursor fix from SwiftTerm PR #867.
+    revision: 46cba7f835a10340e1f6f79a278c1150c7bdc630
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1

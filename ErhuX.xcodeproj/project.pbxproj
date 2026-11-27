@@ -536,8 +536,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
 			requirement = {
-				kind = exactVersion;
-				version = 1.99.4;
+				kind = revision;
+				revision = 46cba7f835a10340e1f6f79a278c1150c7bdc630;
 			};
 		};
 		625FB1966EC1FD7491A4A8C5 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
