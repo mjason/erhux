@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 import SwiftTerm
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 @MainActor
 @Observable
@@ -191,7 +196,18 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     func bell(source: TerminalView) {}
     func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {}
-    func clipboardCopy(source: TerminalView, content: Data) {}
+
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard state == .attached, !closing, let text = String(data: content, encoding: .utf8) else { return }
+        #if os(macOS)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+
     func clipboardRead(source: TerminalView) -> Data? { nil }
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
 }
