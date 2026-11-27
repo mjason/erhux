@@ -11,7 +11,7 @@ final class ErhuConnection: @unchecked Sendable {
 
     enum Event {
         case attached(client: String)
-        case output(Data)
+        case output(Data, consumed: @Sendable () -> Void)
         case inputMethod(InputMethodEvent)
         case takeoverCompleted(detached: UInt16)
         case takeoverFailed(String)
@@ -21,7 +21,8 @@ final class ErhuConnection: @unchecked Sendable {
         case failed(Error)
     }
 
-    private let queue = DispatchQueue(label: "dev.erhux.connection")
+    private static let outputBatchSize = 4_096
+    private let queue = DispatchQueue(label: "dev.erhux.connection", qos: .userInitiated)
     private let profile: ServerProfile
     private var stream: NWConnection?
     private var tunnelTask: Task<Void, Never>?
@@ -34,6 +35,8 @@ final class ErhuConnection: @unchecked Sendable {
     private let token: Data
     private let report: @Sendable (Event) -> Void
     private var decoder = ErhuFrame.Decoder()
+    private var drainingLegacyRead = false
+    private var legacyStateError: Error?
     private var deadline: DispatchWorkItem?
     private var nextTakeoverID: UInt32 = 0
     private var pendingTakeover: (id: UInt32, timeout: DispatchWorkItem)?
@@ -147,9 +150,9 @@ final class ErhuConnection: @unchecked Sendable {
                 }
                 self.receive()
             case .failed(let error):
-                self.end(.failed(self.transportError(error, from: stream)))
+                self.legacyStreamFailed(error, from: stream)
             case .cancelled:
-                self.end(.failed(self.transportError(ErhuError.disconnected, from: stream)))
+                self.legacyStreamFailed(ErhuError.disconnected, from: stream)
             default:
                 break
             }
@@ -165,7 +168,7 @@ final class ErhuConnection: @unchecked Sendable {
         guard let stream else { return }
         stream.send(content: frame.encoded, contentContext: finish ? .finalMessage : .defaultMessage,
                     isComplete: true, completion: .contentProcessed { [weak self, weak stream] error in
-            if let self, let stream, self.stream === stream, let error { self.end(.failed(self.transportError(error, from: stream))) }
+            if let self, let stream, self.stream === stream, let error { self.legacyStreamFailed(error, from: stream) }
         })
     }
 
@@ -174,25 +177,45 @@ final class ErhuConnection: @unchecked Sendable {
         stream.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { [weak self, weak stream] data, _, complete, error in
             guard let self, let stream, self.stream === stream, !self.ended else { return }
             do {
-                if let data {
-                    for frame in try self.decoder.append(data) {
-                        try self.handle(frame)
-                        if self.ended { return }
+                let frames = try data.map { try self.decoder.append($0) } ?? []
+                self.drainingLegacyRead = true
+                self.consumeFrames(frames[...]) { [weak self, weak stream] result in
+                    guard let self, let stream, self.stream === stream, !self.ended else { return }
+                    self.drainingLegacyRead = false
+                    do {
+                        try result.get()
+                        if let error { throw error }
+                        if let failure = self.legacyStateError {
+                            self.end(.failed(failure))
+                        } else if complete {
+                            if self.decoder.hasRemainder { throw ErhuError.invalidFrame }
+                            self.attachmentStreamEnded(error: self.transportError(ErhuError.disconnected, from: stream))
+                        } else {
+                            self.receive()
+                        }
+                    } catch {
+                        self.legacyReadFailed(error, from: stream)
                     }
                 }
-                if let error { throw error }
-                if complete {
-                    if self.decoder.hasRemainder { throw ErhuError.invalidFrame }
-                    self.attachmentStreamEnded(error: self.transportError(ErhuError.disconnected, from: stream))
-                    return
-                }
-                self.receive()
             } catch {
-                let failure = self.transportError(error, from: stream)
-                if self.isPeerClose(error) { self.attachmentStreamEnded(error: failure) }
-                else { self.end(.failed(failure)) }
+                self.legacyReadFailed(error, from: stream)
             }
         }
+    }
+
+    private func legacyStreamFailed(_ error: Error, from stream: NWConnection) {
+        let failure = transportError(error, from: stream)
+        if drainingLegacyRead {
+            legacyStateError = failure
+        } else {
+            end(.failed(failure))
+        }
+    }
+
+    private func legacyReadFailed(_ error: Error, from stream: NWConnection) {
+        let failure = transportError(error, from: stream)
+        if isPeerClose(error) { attachmentStreamEnded(error: failure) }
+        else { end(.failed(failure)) }
     }
 
     private func transportError(_ error: Error, from stream: NWConnection) -> Error {
@@ -248,9 +271,7 @@ final class ErhuConnection: @unchecked Sendable {
                         while !Task.isCancelled {
                             let message = try await stream.receive(atMost: 32_768)
                             let frames = try parser.append(message.content)
-                            if let self {
-                                self.queue.async { [weak self] in self?.handleTunnelFrames(frames) }
-                            }
+                            if !frames.isEmpty { try await self?.consumeTunnelFrames(frames) }
                             if message.metadata.endOfStream || message.content.isEmpty {
                                 if parser.hasRemainder { throw ErhuError.invalidFrame }
                                 throw CleanStreamEnd()
@@ -301,14 +322,69 @@ final class ErhuConnection: @unchecked Sendable {
         outbound = nil
         tunnelTask = nil
         decoder = ErhuFrame.Decoder()
+        legacyStateError = nil
         startTransport()
     }
 
-    private func handleTunnelFrames(_ frames: [ErhuFrame]) {
+    private func consumeTunnelFrames(_ frames: [ErhuFrame]) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                consumeFrames(frames[...]) { continuation.resume(with: $0) }
+            }
+        }
+    }
+
+    /// Wait for each bounded output batch before processing later frames or asking QUIC for more bytes.
+    /// The serial connection queue stays free to send input while the main thread parses the batch.
+    private func consumeFrames(_ pending: ArraySlice<ErhuFrame>, outputOffset: Int = 0,
+                               completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        var frames = pending
         do {
-            for frame in frames where !ended { try handle(frame) }
+            while !ended, let frame = frames.first {
+                if frame.kind == .output, attached, case .terminal = request {
+                    let batch = OutputBatch(frames, offset: outputOffset)
+                    frames = batch.remaining
+                    if batch.bytes.isEmpty { continue }
+                    report(.output(batch.bytes, consumed: { [weak self] in
+                        guard let self else {
+                            completion(.success(()))
+                            return
+                        }
+                        self.queue.async {
+                            self.consumeFrames(batch.remaining, outputOffset: batch.offset, completion: completion)
+                        }
+                    }))
+                    return
+                }
+                try handle(frame)
+                frames = frames.dropFirst()
+            }
+            completion(.success(()))
         } catch {
-            end(.failed(error))
+            completion(.failure(error))
+        }
+    }
+
+    private struct OutputBatch: Sendable {
+        private(set) var bytes = Data()
+        private(set) var remaining: ArraySlice<ErhuFrame>
+        private(set) var offset: Int
+
+        init(_ frames: ArraySlice<ErhuFrame>, offset: Int) {
+            remaining = frames
+            self.offset = offset
+            while let frame = remaining.first, frame.kind == .output, bytes.count < ErhuConnection.outputBatchSize {
+                let available = frame.payload.dropFirst(self.offset)
+                let part = available.prefix(ErhuConnection.outputBatchSize - bytes.count)
+                if bytes.isEmpty { bytes = part }
+                else { bytes.append(part) }
+                if part.count == available.count {
+                    remaining = remaining.dropFirst()
+                    self.offset = 0
+                } else {
+                    self.offset += part.count
+                }
+            }
         }
     }
 
@@ -324,8 +400,6 @@ final class ErhuConnection: @unchecked Sendable {
             deadline?.cancel()
             attached = true
             report(.attached(client: String(decoding: frame.payload, as: UTF8.self)))
-        case (.terminal, .output) where attached:
-            report(.output(frame.payload))
         case (.terminal, .takeoverResult) where attached:
             let result = try TakeoverResult(payload: frame.payload)
             guard pendingTakeover?.id == result.id else { return }

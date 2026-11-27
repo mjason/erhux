@@ -73,6 +73,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                                         request: .terminal(name: name == "main" ? "" : name, grid: grid),
                                         inputMethod: inputMethod) { [weak self] event in
             DispatchQueue.main.async {
+                defer {
+                    if case .output(_, let consumed) = event { consumed() }
+                }
                 guard let self, self.connectionID == currentID else { return }
                 self.handle(event)
             }
@@ -105,7 +108,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 state = .attached
                 connection?.resize(grid)
             }
-        case .output(let data):
+        case .output(let data, _):
             if !closing { terminal.feed(byteArray: Array(data)[...]) }
         case .inputMethod(let event):
             #if os(macOS)
