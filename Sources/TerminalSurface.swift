@@ -16,7 +16,12 @@ private typealias NativeColor = UIColor
 
 enum WorkspaceTheme {
     private static let fontSize: CGFloat = 18
-    static let terminal = SwiftUI.Color(hex: 0x282c34)
+    private static let terminalBackground = NativeColor(red: 16.0 / 255, green: 17.0 / 255, blue: 20.0 / 255, alpha: 1)
+    #if os(macOS)
+    static let terminal = SwiftUI.Color(nsColor: terminalBackground)
+    #else
+    static let terminal = SwiftUI.Color(uiColor: terminalBackground)
+    #endif
     static let text = SwiftUI.Color(hex: 0xf0f1f3)
     static let secondary = SwiftUI.Color(hex: 0xa9b0bc)
     static let accent = SwiftUI.Color(hex: 0x9dc3e7)
@@ -27,11 +32,26 @@ enum WorkspaceTheme {
         0x666666, 0xd54e53, 0xb9ca4a, 0xe7c547, 0x7aa6da, 0xc397d8, 0x70c0b1, 0xeaeaea
     ]
 
+    @ViewBuilder
+    static var windowBackground: some View {
+        #if os(macOS)
+        if #available(macOS 26, *) {
+            Color.clear
+                .glassEffect(.regular, in: Rectangle())
+                .overlay(terminal.opacity(0.82))
+        } else {
+            terminal
+        }
+        #else
+        terminal
+        #endif
+    }
+
     @MainActor
     static func configure(_ view: TerminalView) {
         view.font = terminalFont
         view.glyphFallbackProvider = nerdFont
-        view.nativeBackgroundColor = NativeColor(red: 40.0 / 255, green: 44.0 / 255, blue: 52.0 / 255, alpha: 1)
+        view.nativeBackgroundColor = terminalBackground
         #if os(macOS)
         if #available(macOS 26, *) {
             // The window supplies the background for default terminal cells.

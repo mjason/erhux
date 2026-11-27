@@ -79,14 +79,7 @@ private struct BrowserWindowContent: View {
         PreviewWebView(page: page)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if #available(macOS 26, *) {
-                    Color.clear
-                        .glassEffect(.regular, in: Rectangle())
-                        .overlay(WorkspaceTheme.terminal.opacity(0.34))
-                        .ignoresSafeArea()
-                } else {
-                    WorkspaceTheme.terminal.ignoresSafeArea()
-                }
+                WorkspaceTheme.windowBackground.ignoresSafeArea()
             }
             .preferredColorScheme(.dark)
     }

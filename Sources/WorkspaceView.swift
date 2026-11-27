@@ -54,7 +54,7 @@ struct WorkspaceView: View {
 
     private var terminalContent: some View {
         ZStack {
-            windowBackground.ignoresSafeArea()
+            WorkspaceTheme.windowBackground.ignoresSafeArea()
             VStack(spacing: 0) {
                 ZStack {
                     TerminalSurface(terminal: session.terminal)
@@ -149,21 +149,6 @@ struct WorkspaceView: View {
             cancelDiscovery()
             session.close()
         }
-    }
-
-    @ViewBuilder
-    private var windowBackground: some View {
-        #if os(macOS)
-        if #available(macOS 26, *) {
-            Color.clear
-                .glassEffect(.regular, in: Rectangle())
-                .overlay(WorkspaceTheme.terminal.opacity(0.34))
-        } else {
-            WorkspaceTheme.terminal
-        }
-        #else
-        WorkspaceTheme.terminal
-        #endif
     }
 
     private var serverMenu: some View {
