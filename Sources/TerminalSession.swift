@@ -114,7 +114,12 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 connection?.resize(grid)
             }
         case .output(let data, _):
-            if !closing { terminal.feed(byteArray: Array(data)[...]) }
+            if !closing {
+                terminal.feed(byteArray: Array(data)[...])
+                #if os(macOS)
+                terminal.refreshPreeditPosition()
+                #endif
+            }
         case .inputMethod(let event):
             #if os(macOS)
             if state == .attached, !closing { terminal.handleSPCInputSource(event) }
@@ -181,6 +186,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     func sendKey(_ bytes: [UInt8]) { connection?.sendInput(Data(bytes)) }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        #if os(macOS)
+        terminal.refreshPreeditPosition()
+        #endif
         guard newCols > 0, newRows > 0 else { return }
         let size = TerminalGrid(columns: newCols, rows: newRows)
         guard grid != size else { return }
@@ -188,11 +196,20 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection?.resize(grid)
     }
 
-    func send(source: TerminalView, data: ArraySlice<UInt8>) { connection?.sendInput(Data(data)) }
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        #if os(macOS)
+        guard !terminal.suppressUncommittedInput else { return }
+        #endif
+        connection?.sendInput(Data(data))
+    }
 
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-    func scrolled(source: TerminalView, position: Double) {}
+    func scrolled(source: TerminalView, position: Double) {
+        #if os(macOS)
+        terminal.refreshPreeditPosition()
+        #endif
+    }
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     func bell(source: TerminalView) {}
     func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {}
