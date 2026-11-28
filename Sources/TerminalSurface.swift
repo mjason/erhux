@@ -2,7 +2,6 @@ import CoreText
 import OSLog
 import SwiftTerm
 import SwiftUI
-import os
 
 #if os(macOS)
 import AppKit
@@ -51,7 +50,6 @@ enum WorkspaceTheme {
     @MainActor
     static func configure(_ view: TerminalView) {
         view.font = terminalFont
-        view.glyphFallbackProvider = nerdFont
         view.nativeBackgroundColor = terminalBackground
         #if os(macOS)
         if #available(macOS 26, *) {
@@ -71,50 +69,20 @@ enum WorkspaceTheme {
 
     @MainActor
     private static let terminalFont: NativeFont = {
-        let base = NativeFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        // SwiftTerm derives ANSI bold and italic faces from the primary font's family.
+        for face in ["Regular", "Bold", "Italic", "BoldItalic"] {
+            if let url = Bundle.main.url(forResource: "JetBrainsMonoNLNerdFontMono-\(face)", withExtension: "ttf") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+        let base = NativeFont(name: "JetBrainsMonoNLNFM-Regular", size: fontSize)
+            ?? NativeFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         guard let chinese = NativeFont(name: "PingFangSC-Regular", size: fontSize) else { return base }
         let cascade = [CTFontCopyFontDescriptor(chinese as CTFont)]
         let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontCascadeListAttribute: cascade] as CFDictionary)
         return CTFontCreateCopyWithAttributes(base as CTFont, fontSize, nil, descriptor) as NativeFont
     }()
 
-    private static let nerdFont: NerdGlyphs? = {
-        guard let url = Bundle.main.url(forResource: "SymbolsNerdFontMono-Regular", withExtension: "ttf"),
-              let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
-              let descriptor = descriptors.first else { return nil }
-        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-        return NerdGlyphs(descriptor: descriptor)
-    }()
-
-}
-
-/// SwiftTerm consults this on either render path, including its Metal render thread.
-private final class NerdGlyphs: TerminalGlyphFallbackProvider, @unchecked Sendable {
-    let generation: UInt64 = 0
-    private let descriptor: CTFontDescriptor
-    private let coverage: CharacterSet
-    private let fonts = OSAllocatedUnfairLock(initialState: [CGFloat: CTFont]())
-
-    init(descriptor: CTFontDescriptor) {
-        self.descriptor = descriptor
-        coverage = CTFontCopyCharacterSet(CTFontCreateWithFontDescriptor(descriptor, 18, nil)) as CharacterSet
-    }
-
-    func placementPolicy(for scalar: Unicode.Scalar) -> TerminalGlyphPlacementPolicy? {
-        guard scalar.properties.generalCategory == .privateUse, coverage.contains(scalar) else { return nil }
-        let placement: TerminalGlyphPlacementPolicy.Placement =
-            (0xe0b0...0xe0b3).contains(scalar.value) ? .stretch : .icon
-        return TerminalGlyphPlacementPolicy(placement: placement)
-    }
-
-    func fallbackFont(forPointSize size: CGFloat) -> CTFont? {
-        fonts.withLock { cache in
-            if let font = cache[size] { return font }
-            let font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
-            cache[size] = font
-            return font
-        }
-    }
 }
 
 private extension SwiftUI.Color {

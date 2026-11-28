@@ -44,7 +44,7 @@ Codex 工作区的消息和输入组件源自 [CodexKit](https://github.com/tima
 
 macOS 连接 Erhu 0.1.1 或更新版本时，打开 SPC 菜单会临时切换到系统的 ASCII 输入源。退出菜单、终端失焦或断开连接时恢复原输入源。可在单台服务器的连接设置中关闭「SPC 自动切换输入法」。iOS 继续使用当前系统键盘。
 
-SwiftTerm 在终端视图进入窗口后启用 Metal，状态标记显示实际渲染后端。终端保留 18 pt 字号、苹方中文回退和 Nerd Fonts 符号字体。macOS 的透明终端窗口以 GlassTerm 为设计参考。
+SwiftTerm 在终端视图进入窗口后启用 Metal，状态标记显示实际渲染后端。终端内置 18 pt [JetBrains Mono NL Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts/tree/v3.5.1/patched-fonts/JetBrainsMono/NoLigatures)，使用同一字体家族绘制英文、数字和终端图标。无连字版让代码中的符号各占一格，中文使用苹方回退。macOS 的透明终端窗口以 GlassTerm 为设计参考。
 
 按键、粘贴和终端查询回复会立即排入同一个终端发送队列。持续输出按原字节顺序分批交给 SwiftTerm，并由 QUIC 对接收积压做流控，给键盘和窗口事件留出处理时间。文件传输和网页预览继续使用独立的 QUIC 流。
 
