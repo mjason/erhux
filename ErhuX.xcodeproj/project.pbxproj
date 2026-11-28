@@ -7,18 +7,29 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CE0000000000000000000021 /* CodexWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000020 /* CodexWorkspaceView.swift */; };
+		CE0000000000000000000041 /* CodexKitThreadViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000040 /* CodexKitThreadViews.swift */; };
+		CE0000000000000000000022 /* CodexWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000020 /* CodexWorkspaceView.swift */; };
+		CE0000000000000000000042 /* CodexKitThreadViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000040 /* CodexKitThreadViews.swift */; };
+		CE0000000000000000000011 /* CodexWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000010 /* CodexWorkspace.swift */; };
+		CE0000000000000000000012 /* CodexWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000010 /* CodexWorkspace.swift */; };
+		CE0000000000000000000001 /* CodexConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000000 /* CodexConnection.swift */; };
+		CE0000000000000000000002 /* CodexConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000000 /* CodexConnection.swift */; };
 		01C9BD32844D182E3820E4FA /* ErhuProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */; };
 		05A78C9F53C04DF6566CAB1D /* PreviewWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */; };
 		0626E032BE921102AD982958 /* PreviewWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */; };
 		0926D08A57E5E2F3797F2979 /* ServerCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */; };
 		1BC543C583954418F06171EC /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D323ADA8F87E33417811B840 /* ConnectionSettings.swift */; };
 		219075957F990F489C08B5E4 /* NerdFonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */; };
+		CF0000000000000000000041 /* CodexKit-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = CF0000000000000000000040 /* CodexKit-LICENSE.txt */; };
+		CF0000000000000000000051 /* SwiftStreamingMarkdown-Notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = CF0000000000000000000050 /* SwiftStreamingMarkdown-Notices.txt */; };
 		254AE282D39CE0A966C5A60C /* ErhuXApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */; };
 		26CD90363DD2BC6E3744FE84 /* RemoteOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */; };
 		46378A8E1134B6AFC2C4BF26 /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22C72658601AA213E76AE9BD /* TerminalSurface.swift */; };
 		49A1B99E69A6265CB58A4218 /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
 		506191418BEA97988848021E /* RemoteOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CED6CF2CFBC5E28A93C0BDD /* RemoteOperation.swift */; };
 		591C7842B3B1E71B747CC1B8 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 2A028DF725E22C3711D4BA7D /* SwiftTerm */; };
+		CD0000000000000000000043 /* SwiftStreamingMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = CD0000000000000000000041 /* SwiftStreamingMarkdown */; };
 		69C877A8760128A4A6640711 /* ServerProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2048E1961C27AC5D07BB0477 /* ServerProfile.swift */; };
 		6B89F30CCAF41CCAEB1E7603 /* PreviewBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D06FA0D56840FBE59A56D5 /* PreviewBridge.swift */; };
 		6D0433FD85F7D0F0050C36EA /* WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */; };
@@ -27,10 +38,13 @@
 		8743C77765CCECEBD659A9EB /* ErhuXApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */; };
 		995FBD1BB78C4B221AC96232 /* TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8982B5BB97F764C2B36570BA /* TerminalSession.swift */; };
 		9D166256B5047386DFACD2F4 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 8DB25673D9751E88F7B46043 /* SwiftTerm */; };
+		CD0000000000000000000044 /* SwiftStreamingMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = CD0000000000000000000042 /* SwiftStreamingMarkdown */; };
 		A6962F3AF15A51EDD45CAAF4 /* WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EAEFD60DA0055D6D9FF253 /* WorkspaceView.swift */; };
 		AA182B8BA9B9068BE681489C /* FileTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1774AC02342156483B0E773F /* FileTransfer.swift */; };
 		BD2247CA33A4E91D207099D4 /* ErhuProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */; };
 		C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */; };
+		CF0000000000000000000042 /* CodexKit-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = CF0000000000000000000040 /* CodexKit-LICENSE.txt */; };
+		CF0000000000000000000052 /* SwiftStreamingMarkdown-Notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = CF0000000000000000000050 /* SwiftStreamingMarkdown-Notices.txt */; };
 		CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */; };
 		D14DAA9D6A688B9A318CA0D3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
 		D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
@@ -49,6 +63,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		CE0000000000000000000020 /* CodexWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexWorkspaceView.swift; sourceTree = "<group>"; };
+		CE0000000000000000000040 /* CodexKitThreadViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexKitThreadViews.swift; sourceTree = "<group>"; };
+		CE0000000000000000000010 /* CodexWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexWorkspace.swift; sourceTree = "<group>"; };
+		CE0000000000000000000000 /* CodexConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexConnection.swift; sourceTree = "<group>"; };
 		1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuProtocol.swift; sourceTree = "<group>"; };
 		1774AC02342156483B0E773F /* FileTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransfer.swift; sourceTree = "<group>"; };
 		2048E1961C27AC5D07BB0477 /* ServerProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfile.swift; sourceTree = "<group>"; };
@@ -67,6 +85,8 @@
 		CC39ACA7A46CAFE04B91164D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D323ADA8F87E33417811B840 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
 		D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "NerdFonts-LICENSE.txt"; sourceTree = "<group>"; };
+		CF0000000000000000000040 /* CodexKit-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "CodexKit-LICENSE.txt"; sourceTree = "<group>"; };
+		CF0000000000000000000050 /* SwiftStreamingMarkdown-Notices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "SwiftStreamingMarkdown-Notices.txt"; sourceTree = "<group>"; };
 		D8BFB363EF092049C480BF2A /* ErhuX-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ErhuX-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		FEFEEDECA37FF7C891D4C68C /* ServerCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCatalog.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -77,6 +97,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9D166256B5047386DFACD2F4 /* SwiftTerm in Frameworks */,
+				CD0000000000000000000044 /* SwiftStreamingMarkdown in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,6 +106,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				591C7842B3B1E71B747CC1B8 /* SwiftTerm in Frameworks */,
+				CD0000000000000000000043 /* SwiftStreamingMarkdown in Frameworks */,
 				DA0576B8536EC8E4C9A5BCCF /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -113,6 +135,10 @@
 		E9FEA80DD25679E3BDC3AC88 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				CE0000000000000000000000 /* CodexConnection.swift */,
+				CE0000000000000000000010 /* CodexWorkspace.swift */,
+				CE0000000000000000000020 /* CodexWorkspaceView.swift */,
+				CE0000000000000000000040 /* CodexKitThreadViews.swift */,
 				D323ADA8F87E33417811B840 /* ConnectionSettings.swift */,
 				23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */,
 				1369581DCDB79E1B87DA1442 /* ErhuProtocol.swift */,
@@ -137,6 +163,8 @@
 			children = (
 				CC39ACA7A46CAFE04B91164D /* Assets.xcassets */,
 				D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */,
+				CF0000000000000000000040 /* CodexKit-LICENSE.txt */,
+				CF0000000000000000000050 /* SwiftStreamingMarkdown-Notices.txt */,
 				4F36EF297C84D085288AAF2D /* SymbolsNerdFontMono-Regular.ttf */,
 			);
 			path = Resources;
@@ -160,6 +188,7 @@
 			name = "ErhuX-iOS";
 			packageProductDependencies = (
 				8DB25673D9751E88F7B46043 /* SwiftTerm */,
+				CD0000000000000000000042 /* SwiftStreamingMarkdown */,
 			);
 			productName = "ErhuX-iOS";
 			productReference = CA2A7CF788EA53B36EFF85C6 /* ErhuX-iOS.app */;
@@ -180,6 +209,7 @@
 			name = "ErhuX-macOS";
 			packageProductDependencies = (
 				2A028DF725E22C3711D4BA7D /* SwiftTerm */,
+				CD0000000000000000000041 /* SwiftStreamingMarkdown */,
 				178E6EB413753DAC59A958AC /* Sparkle */,
 			);
 			productName = "ErhuX-macOS";
@@ -215,6 +245,7 @@
 			packageReferences = (
 				625FB1966EC1FD7491A4A8C5 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				CD0000000000000000000040 /* XCRemoteSwiftPackageReference "SwiftStreamingMarkdown" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 05FD8D5BF71A9CFA865CAC27 /* Products */;
@@ -234,6 +265,8 @@
 			files = (
 				E9FD6EF4287CD2CE88B5CB27 /* Assets.xcassets in Resources */,
 				219075957F990F489C08B5E4 /* NerdFonts-LICENSE.txt in Resources */,
+				CF0000000000000000000041 /* CodexKit-LICENSE.txt in Resources */,
+				CF0000000000000000000051 /* SwiftStreamingMarkdown-Notices.txt in Resources */,
 				CA4B98C3EA0F718FA3DD2F93 /* SymbolsNerdFontMono-Regular.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -244,6 +277,8 @@
 			files = (
 				D14DAA9D6A688B9A318CA0D3 /* Assets.xcassets in Resources */,
 				C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */,
+				CF0000000000000000000042 /* CodexKit-LICENSE.txt in Resources */,
+				CF0000000000000000000052 /* SwiftStreamingMarkdown-Notices.txt in Resources */,
 				E17C5F8AAE2BCEF24AC68089 /* SymbolsNerdFontMono-Regular.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -255,6 +290,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CE0000000000000000000001 /* CodexConnection.swift in Sources */,
+				CE0000000000000000000011 /* CodexWorkspace.swift in Sources */,
+				CE0000000000000000000021 /* CodexWorkspaceView.swift in Sources */,
+				CE0000000000000000000041 /* CodexKitThreadViews.swift in Sources */,
 				1BC543C583954418F06171EC /* ConnectionSettings.swift in Sources */,
 				49A1B99E69A6265CB58A4218 /* ErhuConnection.swift in Sources */,
 				BD2247CA33A4E91D207099D4 /* ErhuProtocol.swift in Sources */,
@@ -277,6 +316,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CE0000000000000000000002 /* CodexConnection.swift in Sources */,
+				CE0000000000000000000012 /* CodexWorkspace.swift in Sources */,
+				CE0000000000000000000022 /* CodexWorkspaceView.swift in Sources */,
+				CE0000000000000000000042 /* CodexKitThreadViews.swift in Sources */,
 				E1F351197D579552DD6F982B /* ConnectionSettings.swift in Sources */,
 				D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */,
 				01C9BD32844D182E3820E4FA /* ErhuProtocol.swift in Sources */,
@@ -540,6 +583,14 @@
 				revision = 46cba7f835a10340e1f6f79a278c1150c7bdc630;
 			};
 		};
+		CD0000000000000000000040 /* XCRemoteSwiftPackageReference "SwiftStreamingMarkdown" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/microsoft/SwiftStreamingMarkdown.git";
+			requirement = {
+				kind = revision;
+				revision = 95bb755a9b23a1aea8682b9ebc912cb72b176c95;
+			};
+		};
 		625FB1966EC1FD7491A4A8C5 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
@@ -561,10 +612,20 @@
 			package = 43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
 		};
+		CD0000000000000000000041 /* SwiftStreamingMarkdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CD0000000000000000000040 /* XCRemoteSwiftPackageReference "SwiftStreamingMarkdown" */;
+			productName = SwiftStreamingMarkdown;
+		};
 		8DB25673D9751E88F7B46043 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 43740717B9F2F56145110CFD /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
+		};
+		CD0000000000000000000042 /* SwiftStreamingMarkdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CD0000000000000000000040 /* XCRemoteSwiftPackageReference "SwiftStreamingMarkdown" */;
+			productName = SwiftStreamingMarkdown;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

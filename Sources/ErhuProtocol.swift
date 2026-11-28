@@ -34,6 +34,7 @@ struct ErhuFrame: Sendable {
     enum Kind: UInt8, Sendable {
         case attach = 1, ready, input, output, resize, detach, exit, error, listSessions, sessionList
         case attachWithInputMethod = 11, inputMethod, takeover, takeoverResult
+        case codexOpen = 15, codexData
         case offer = 17, accept, entry, data, done, operationError, fetch, resource
     }
 

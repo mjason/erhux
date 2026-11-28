@@ -17,6 +17,9 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 packages:
+  SwiftStreamingMarkdown:
+    url: https://github.com/microsoft/SwiftStreamingMarkdown.git
+    revision: 95bb755a9b23a1aea8682b9ebc912cb72b176c95
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
     # macOS Metal IME cursor fix from SwiftTerm PR #867.
@@ -30,6 +33,7 @@ targets:
     platform: macOS
     sources: [Sources, Resources]
     dependencies:
+      - package: SwiftStreamingMarkdown
       - package: SwiftTerm
       - package: Sparkle
     settings:
@@ -41,6 +45,7 @@ targets:
     platform: iOS
     sources: [Sources, Resources]
     dependencies:
+      - package: SwiftStreamingMarkdown
       - package: SwiftTerm
     settings:
       base:
