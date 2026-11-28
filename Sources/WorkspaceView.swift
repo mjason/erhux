@@ -269,7 +269,7 @@ struct WorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 12)
         #if os(macOS)
-        .padding(.top, 2)
+        .padding(.top, 8)
         .padding(.bottom, 4)
         #else
         .padding(.vertical, 6)
