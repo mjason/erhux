@@ -58,29 +58,17 @@ struct WorkspaceView: View {
         ZStack {
             WorkspaceTheme.windowBackground.ignoresSafeArea()
             VStack(spacing: 0) {
-                ZStack {
-                    TerminalSurface(terminal: session.terminal)
-                        .id(session.id)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
-                        .opacity(session.state == .idle ? 0 : 1)
-                        .allowsHitTesting(session.state == .attached)
-                        .accessibilityHidden(session.state == .idle)
-                    if session.state.canConnect {
-                        connectCard
-                    } else if session.state == .connecting {
-                        ProgressView("正在连接…")
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
-                            .glassPanel(in: Capsule())
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #if os(iOS)
+                #if os(macOS)
+                terminalPane
+                #else
+                terminalPane.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if session.state == .attached { terminalKeys }
                 #endif
                 status
             }
+            #if os(macOS)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            #endif
         }
         .navigationTitle(session.name == "main" ? server.displayName : "\(server.displayName) · \(session.name)")
         .toolbar {
@@ -160,6 +148,26 @@ struct WorkspaceView: View {
         .onDisappear {
             cancelDiscovery()
             session.close()
+        }
+    }
+
+    private var terminalPane: some View {
+        ZStack {
+            TerminalSurface(terminal: session.terminal)
+                .id(session.id)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                .opacity(session.state == .idle ? 0 : 1)
+                .allowsHitTesting(session.state == .attached)
+                .accessibilityHidden(session.state == .idle)
+            if session.state.canConnect {
+                connectCard
+            } else if session.state == .connecting {
+                ProgressView("正在连接…")
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .glassPanel(in: Capsule())
+            }
         }
     }
 
@@ -260,7 +268,12 @@ struct WorkspaceView: View {
         .glassPanel(in: Capsule())
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 12)
+        #if os(macOS)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+        #else
         .padding(.vertical, 6)
+        #endif
     }
 
     #if os(iOS)

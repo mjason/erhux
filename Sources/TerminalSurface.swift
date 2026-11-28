@@ -320,6 +320,17 @@ struct TerminalSurface: NSViewRepresentable {
 
     func makeNSView(context: Context) -> MetalTerminalView { terminal }
     func updateNSView(_ view: MetalTerminalView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: MetalTerminalView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite,
+              let height = proposal.height, height.isFinite else { return nil }
+        let rows = nsView.terminalDimensions.rows
+        guard rows > 0 else { return nil }
+        // Use SwiftTerm's pixel-aligned row height so the footer follows the last drawable row.
+        let rowHeight = nsView.getOptimalFrameSize().height / CGFloat(rows)
+        guard rowHeight > 0 else { return nil }
+        return CGSize(width: width, height: floor(height / rowHeight) * rowHeight)
+    }
 }
 #else
 struct TerminalSurface: UIViewRepresentable {
