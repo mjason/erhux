@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 struct ServerProfile: Codable, Equatable {
-    var host = "192.168.2.70"
+    var host = "127.0.0.1"
     var port: UInt16 = 28473
     var certificateChain: [Data] = []
     var spcInputMethod: Bool?

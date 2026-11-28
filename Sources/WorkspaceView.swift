@@ -15,6 +15,7 @@ struct WorkspaceView: View {
     @State private var discoveryID = UUID()
     @State private var sessionList: SessionList?
     @State private var sessionError: String?
+    @State private var confirmsTakeover = false
 
     private enum Sheet: Identifiable {
         case servers(edit: SavedServer?), sessions, operation(RemoteOperation)
@@ -84,7 +85,9 @@ struct WorkspaceView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if session.state == .attached {
-                    Button(action: session.takeOverDisplay) {
+                    Button {
+                        confirmsTakeover = true
+                    } label: {
                         if session.takingOver {
                             ProgressView().controlSize(.small)
                         } else {
@@ -94,7 +97,13 @@ struct WorkspaceView: View {
                     .disabled(session.takingOver)
                     .accessibilityLabel(session.takingOver ? "接管中" : "接管")
                     .accessibilityHint("分离同一会话的其他远程客户端，并按当前屏幕重绘")
-                    .help("接管当前会话并重绘")
+                    .help("接管当前会话并分离其他客户端")
+                    .confirmationDialog("接管当前会话？", isPresented: $confirmsTakeover, titleVisibility: .visible) {
+                        Button("接管并分离其他客户端", role: .destructive, action: session.takeOverDisplay)
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("同一会话中的其他远程客户端将断开，正在运行的程序会继续运行。")
+                    }
                 }
                 serverMenu
             }

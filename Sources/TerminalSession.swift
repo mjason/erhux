@@ -141,7 +141,14 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             if state == .attached, !closing { operations.append(operation) }
             else { operation.reject() }
         case .closed(let code):
-            state = code == 0 ? .idle : .failed("远端终端退出（\(code)）。")
+            switch code {
+            case 0 where state == .disconnecting:
+                state = .idle
+            case 0:
+                state = .failed("远端终端已结束连接。")
+            default:
+                state = .failed("远端终端退出（\(code)）。")
+            }
             finish()
         case .failed(let error):
             state = .failed(error.localizedDescription)
