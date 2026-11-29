@@ -64,7 +64,7 @@ fi
 
 xcodebuild archive -project ErhuX.xcodeproj -scheme ErhuX-macOS -configuration Release \
     -destination 'generic/platform=macOS' -archivePath "$archive" \
-    -skipMacroValidation -skipPackagePluginValidation -onlyUsePackageVersionsFromResolvedFile \
+    -skipPackagePluginValidation -onlyUsePackageVersionsFromResolvedFile \
     "MARKETING_VERSION=$version" "CURRENT_PROJECT_VERSION=$build" \
     'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO "${signing_args[@]}"
 

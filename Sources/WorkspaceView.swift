@@ -18,12 +18,11 @@ struct WorkspaceView: View {
     @State private var confirmsTakeover = false
 
     private enum Sheet: Identifiable {
-        case servers(edit: SavedServer?), sessions, codex(SavedServer), operation(RemoteOperation)
+        case servers(edit: SavedServer?), sessions, operation(RemoteOperation)
         var id: String {
             switch self {
             case .servers: "servers"
             case .sessions: "sessions"
-            case .codex(let server): "codex-\(server.id)"
             case .operation(let operation): operation.id.uuidString
             }
         }
@@ -122,8 +121,6 @@ struct WorkspaceView: View {
                     #if os(macOS)
                     .frame(width: 420, height: 320)
                     #endif
-            case .codex(let server):
-                CodexWorkspaceView(server: server)
             case .operation(let operation):
                 OperationSheet(operation: operation, serverName: server.displayName)
                     #if os(macOS)
@@ -252,15 +249,6 @@ struct WorkspaceView: View {
                 Label(session.renderer, systemImage: "cpu")
                     .foregroundStyle(WorkspaceTheme.secondary)
             }
-            Divider().frame(height: 10)
-            Button {
-                sheet = .codex(server)
-            } label: {
-                Label("Codex", systemImage: "bubble.left.and.bubble.right")
-                    .foregroundStyle(WorkspaceTheme.accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("open-codex")
         }
         .font(.caption2.weight(.medium))
         .padding(.horizontal, 11)
@@ -516,7 +504,7 @@ private struct TerminalKeyBar: View {
 }
 #endif
 
-extension View {
+private extension View {
     @ViewBuilder
     func glassPanel(in shape: some Shape) -> some View {
         if #available(macOS 26, iOS 26, *) {

@@ -437,13 +437,13 @@ final class ErhuConnection: @unchecked Sendable {
 }
 
 
-extension ServerProfile {
+private extension ServerProfile {
     var quicEndpoint: NWEndpoint {
         .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: port))
     }
 }
 
-func evaluateErhuTrust(_ trust: sec_trust_t, profile: ServerProfile) -> Bool {
+private func evaluateErhuTrust(_ trust: sec_trust_t, profile: ServerProfile) -> Bool {
     let trust = sec_trust_copy_ref(trust).takeRetainedValue()
     guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, profile.host as CFString)) == errSecSuccess else {
         return false

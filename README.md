@@ -38,9 +38,6 @@ gh workflow run release-macos.yml --ref main -f version=0.1.1 -f build=2 -f mode
 - macOS 使用「文件 → 连接服务器」为所选服务器打开独立窗口。按 Command–N 可打开新窗口并选择服务器。
 - iOS 从顶部「服务器」菜单切换连接。切换时分离原终端，服务端会话继续运行。iOS 连接局域网服务器时需允许本地网络访问。
 - 「会话列表」列出服务器上正在运行的会话。iOS 终端工具栏提供 SPC（Ctrl-D）、Esc、Tab、Ctrl-C 和方向键。
-- macOS 和 iOS 默认打开终端。点击状态栏的「Codex」可浏览当前服务器的对话摘要。手动选择「继续对话」后可加载历史、发送消息和查看实时输出。「释放控制」会让出对话，运行中的回合可以继续。此功能需要支持 Codex QUIC 协议的 Erhu 服务。
-
-Codex 工作区的消息和输入组件源自 [CodexKit](https://github.com/timazed/CodexKit/tree/02ac1f0503a70d0291a58358e465fa169021504d/DemoApp/CodexKitIOSDemo/Shared)。消息栏宽度、Markdown 排版和输入框聚焦效果移植自 [JohnnyBot](https://github.com/mjason/JohnnyBot/tree/8e94db6e6e1d152de587e7263b2211c0f8f1854d/JohnnyBot)。历史消息与流式回复使用微软的 [SwiftStreamingMarkdown](https://github.com/microsoft/SwiftStreamingMarkdown) 渲染。
 
 macOS 连接 Erhu 0.1.1 或更新版本时，打开 SPC 菜单会临时切换到系统的 ASCII 输入源。退出菜单、终端失焦或断开连接时恢复原输入源。可在单台服务器的连接设置中关闭「SPC 自动切换输入法」。iOS 继续使用当前系统键盘。
 
