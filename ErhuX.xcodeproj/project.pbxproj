@@ -45,18 +45,18 @@
 		C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */; };
 		CF0000000000000000000042 /* CodexKit-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = CF0000000000000000000040 /* CodexKit-LICENSE.txt */; };
 		CF0000000000000000000052 /* SwiftStreamingMarkdown-Notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = CF0000000000000000000050 /* SwiftStreamingMarkdown-Notices.txt */; };
-		2A1ED41718725652CBDC0103 /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6B2C5AC677D5411D455BDC0F /* JetBrainsMonoNLNerdFontMono-Regular.ttf */; };
-		5F447A3DF73DCB2366904FF9 /* JetBrainsMonoNLNerdFontMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 685AFE3C685D2FF2F4C2C5A5 /* JetBrainsMonoNLNerdFontMono-Bold.ttf */; };
-		F593CA079F89E9D15CD8CAE4 /* JetBrainsMonoNLNerdFontMono-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C348CFFD57A5A1092A50D759 /* JetBrainsMonoNLNerdFontMono-Italic.ttf */; };
-		2C4C5D07BC750996CB161C9B /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F1569018F9308FF12E2D2631 /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf */; };
+		2A1ED41718725652CBDC0103 /* ErhuXTerminal-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6B2C5AC677D5411D455BDC0F /* ErhuXTerminal-Regular.ttf */; };
+		5F447A3DF73DCB2366904FF9 /* ErhuXTerminal-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 685AFE3C685D2FF2F4C2C5A5 /* ErhuXTerminal-Bold.ttf */; };
+		F593CA079F89E9D15CD8CAE4 /* ErhuXTerminal-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C348CFFD57A5A1092A50D759 /* ErhuXTerminal-Italic.ttf */; };
+		2C4C5D07BC750996CB161C9B /* ErhuXTerminal-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F1569018F9308FF12E2D2631 /* ErhuXTerminal-BoldItalic.ttf */; };
 		5A63A32CB91DBACAD29F264C /* JetBrainsMono-Notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = C88019F0F37487C4BC9F9C96 /* JetBrainsMono-Notices.txt */; };
 		D14DAA9D6A688B9A318CA0D3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
 		D9EFE7D672EB62A176BC10BE /* ErhuConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23ED62C7F6210F1DF8443FA9 /* ErhuConnection.swift */; };
 		DA0576B8536EC8E4C9A5BCCF /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 178E6EB413753DAC59A958AC /* Sparkle */; };
-		4F195ABAF4C3651BF62759EA /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6B2C5AC677D5411D455BDC0F /* JetBrainsMonoNLNerdFontMono-Regular.ttf */; };
-		2056942585544E9FD6E4FFA8 /* JetBrainsMonoNLNerdFontMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 685AFE3C685D2FF2F4C2C5A5 /* JetBrainsMonoNLNerdFontMono-Bold.ttf */; };
-		2CC736D535B266F016BF6A4D /* JetBrainsMonoNLNerdFontMono-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C348CFFD57A5A1092A50D759 /* JetBrainsMonoNLNerdFontMono-Italic.ttf */; };
-		DA613469980720112D1EE12E /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F1569018F9308FF12E2D2631 /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf */; };
+		4F195ABAF4C3651BF62759EA /* ErhuXTerminal-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6B2C5AC677D5411D455BDC0F /* ErhuXTerminal-Regular.ttf */; };
+		2056942585544E9FD6E4FFA8 /* ErhuXTerminal-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 685AFE3C685D2FF2F4C2C5A5 /* ErhuXTerminal-Bold.ttf */; };
+		2CC736D535B266F016BF6A4D /* ErhuXTerminal-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C348CFFD57A5A1092A50D759 /* ErhuXTerminal-Italic.ttf */; };
+		DA613469980720112D1EE12E /* ErhuXTerminal-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F1569018F9308FF12E2D2631 /* ErhuXTerminal-BoldItalic.ttf */; };
 		41AE4BE3CB6C8C87FBCCF70A /* JetBrainsMono-Notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = C88019F0F37487C4BC9F9C96 /* JetBrainsMono-Notices.txt */; };
 		E1F351197D579552DD6F982B /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D323ADA8F87E33417811B840 /* ConnectionSettings.swift */; };
 		E9FD6EF4287CD2CE88B5CB27 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC39ACA7A46CAFE04B91164D /* Assets.xcassets */; };
@@ -83,10 +83,10 @@
 		364CF6621D3708DA6111E4AC /* SPCInputSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SPCInputSource.swift; sourceTree = "<group>"; };
 		3EE4EE893EB2BB5978A96C06 /* ErhuXApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuXApp.swift; sourceTree = "<group>"; };
 		4D6CE6AD833FAC3BE6105491 /* PreviewWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewWindow.swift; sourceTree = "<group>"; };
-		6B2C5AC677D5411D455BDC0F /* JetBrainsMonoNLNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
-		685AFE3C685D2FF2F4C2C5A5 /* JetBrainsMonoNLNerdFontMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-Bold.ttf"; sourceTree = "<group>"; };
-		C348CFFD57A5A1092A50D759 /* JetBrainsMonoNLNerdFontMono-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-Italic.ttf"; sourceTree = "<group>"; };
-		F1569018F9308FF12E2D2631 /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-BoldItalic.ttf"; sourceTree = "<group>"; };
+		6B2C5AC677D5411D455BDC0F /* ErhuXTerminal-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ErhuXTerminal-Regular.ttf"; sourceTree = "<group>"; };
+		685AFE3C685D2FF2F4C2C5A5 /* ErhuXTerminal-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ErhuXTerminal-Bold.ttf"; sourceTree = "<group>"; };
+		C348CFFD57A5A1092A50D759 /* ErhuXTerminal-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ErhuXTerminal-Italic.ttf"; sourceTree = "<group>"; };
+		F1569018F9308FF12E2D2631 /* ErhuXTerminal-BoldItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ErhuXTerminal-BoldItalic.ttf"; sourceTree = "<group>"; };
 		C88019F0F37487C4BC9F9C96 /* JetBrainsMono-Notices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "JetBrainsMono-Notices.txt"; sourceTree = "<group>"; };
 		684027EBF990EEABCBB299A3 /* OperationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationSheet.swift; sourceTree = "<group>"; };
 		8982B5BB97F764C2B36570BA /* TerminalSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
@@ -177,10 +177,10 @@
 				D8287A5C9155B706468BC607 /* NerdFonts-LICENSE.txt */,
 				CF0000000000000000000040 /* CodexKit-LICENSE.txt */,
 				CF0000000000000000000050 /* SwiftStreamingMarkdown-Notices.txt */,
-				6B2C5AC677D5411D455BDC0F /* JetBrainsMonoNLNerdFontMono-Regular.ttf */,
-				685AFE3C685D2FF2F4C2C5A5 /* JetBrainsMonoNLNerdFontMono-Bold.ttf */,
-				C348CFFD57A5A1092A50D759 /* JetBrainsMonoNLNerdFontMono-Italic.ttf */,
-				F1569018F9308FF12E2D2631 /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf */,
+				6B2C5AC677D5411D455BDC0F /* ErhuXTerminal-Regular.ttf */,
+				685AFE3C685D2FF2F4C2C5A5 /* ErhuXTerminal-Bold.ttf */,
+				C348CFFD57A5A1092A50D759 /* ErhuXTerminal-Italic.ttf */,
+				F1569018F9308FF12E2D2631 /* ErhuXTerminal-BoldItalic.ttf */,
 				C88019F0F37487C4BC9F9C96 /* JetBrainsMono-Notices.txt */,
 			);
 			path = Resources;
@@ -283,10 +283,10 @@
 				219075957F990F489C08B5E4 /* NerdFonts-LICENSE.txt in Resources */,
 				CF0000000000000000000041 /* CodexKit-LICENSE.txt in Resources */,
 				CF0000000000000000000051 /* SwiftStreamingMarkdown-Notices.txt in Resources */,
-				2A1ED41718725652CBDC0103 /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */,
-				5F447A3DF73DCB2366904FF9 /* JetBrainsMonoNLNerdFontMono-Bold.ttf in Resources */,
-				F593CA079F89E9D15CD8CAE4 /* JetBrainsMonoNLNerdFontMono-Italic.ttf in Resources */,
-				2C4C5D07BC750996CB161C9B /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf in Resources */,
+				2A1ED41718725652CBDC0103 /* ErhuXTerminal-Regular.ttf in Resources */,
+				5F447A3DF73DCB2366904FF9 /* ErhuXTerminal-Bold.ttf in Resources */,
+				F593CA079F89E9D15CD8CAE4 /* ErhuXTerminal-Italic.ttf in Resources */,
+				2C4C5D07BC750996CB161C9B /* ErhuXTerminal-BoldItalic.ttf in Resources */,
 				5A63A32CB91DBACAD29F264C /* JetBrainsMono-Notices.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -299,10 +299,10 @@
 				C69A2264422DEAA544E498B0 /* NerdFonts-LICENSE.txt in Resources */,
 				CF0000000000000000000042 /* CodexKit-LICENSE.txt in Resources */,
 				CF0000000000000000000052 /* SwiftStreamingMarkdown-Notices.txt in Resources */,
-				4F195ABAF4C3651BF62759EA /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */,
-				2056942585544E9FD6E4FFA8 /* JetBrainsMonoNLNerdFontMono-Bold.ttf in Resources */,
-				2CC736D535B266F016BF6A4D /* JetBrainsMonoNLNerdFontMono-Italic.ttf in Resources */,
-				DA613469980720112D1EE12E /* JetBrainsMonoNLNerdFontMono-BoldItalic.ttf in Resources */,
+				4F195ABAF4C3651BF62759EA /* ErhuXTerminal-Regular.ttf in Resources */,
+				2056942585544E9FD6E4FFA8 /* ErhuXTerminal-Bold.ttf in Resources */,
+				2CC736D535B266F016BF6A4D /* ErhuXTerminal-Italic.ttf in Resources */,
+				DA613469980720112D1EE12E /* ErhuXTerminal-BoldItalic.ttf in Resources */,
 				41AE4BE3CB6C8C87FBCCF70A /* JetBrainsMono-Notices.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

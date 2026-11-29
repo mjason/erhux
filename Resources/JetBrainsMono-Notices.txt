@@ -1,3 +1,9 @@
+# ErhuX Terminal
+
+ErhuX Terminal is derived from JetBrains Mono NL Nerd Font Mono in Nerd Fonts
+v3.5.1. Its Braille patterns use round dots with the original cell advances.
+The modified font family is distributed under the SIL Open Font License.
+
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

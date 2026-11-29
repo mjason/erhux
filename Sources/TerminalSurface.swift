@@ -71,11 +71,11 @@ enum WorkspaceTheme {
     private static let terminalFont: NativeFont = {
         // SwiftTerm derives ANSI bold and italic faces from the primary font's family.
         for face in ["Regular", "Bold", "Italic", "BoldItalic"] {
-            if let url = Bundle.main.url(forResource: "JetBrainsMonoNLNerdFontMono-\(face)", withExtension: "ttf") {
+            if let url = Bundle.main.url(forResource: "ErhuXTerminal-\(face)", withExtension: "ttf") {
                 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
         }
-        let base = NativeFont(name: "JetBrainsMonoNLNFM-Regular", size: fontSize)
+        let base = NativeFont(name: "ErhuXTerminal-Regular", size: fontSize)
             ?? NativeFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         guard let chinese = NativeFont(name: "PingFangSC-Regular", size: fontSize) else { return base }
         let cascade = [CTFontCopyFontDescriptor(chinese as CTFont)]
