@@ -48,12 +48,19 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private var grid = TerminalGrid(columns: 80, rows: 24)
     private var closing = false
     private var detachLifetime: TerminalSession?
+    #if os(macOS)
+    var attachmentPasteError: String?
+    private(set) var attachmentPasteTask: Task<Void, Never>?
+    #endif
 
     init(name: String) {
         self.name = name
         terminal = MetalTerminalView(frame: .init(x: 0, y: 0, width: 720, height: 440), font: nil)
         WorkspaceTheme.configure(terminal)
         terminal.terminalDelegate = self
+        #if os(macOS)
+        terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
+        #endif
         terminal.onRenderer = { [weak self] name in
             DispatchQueue.main.async { self?.renderer = name }
         }
@@ -61,6 +68,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func connect(profile: ServerProfile, token: Data) {
         #if os(macOS)
+        cancelAttachmentPaste()
         terminal.resetSPCInputSource()
         let inputMethod = profile.usesSPCInputMethod
         #else
@@ -91,6 +99,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func disconnect() {
         #if os(macOS)
+        cancelAttachmentPaste()
         terminal.resetSPCInputSource()
         #endif
         guard let connection else { return }
@@ -164,6 +173,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     private func finish() {
         #if os(macOS)
+        cancelAttachmentPaste()
         terminal.resetSPCInputSource()
         #endif
         takingOver = false
@@ -174,6 +184,69 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection = nil
         detachLifetime = nil
     }
+
+    #if os(macOS)
+    private func cancelAttachmentPaste() {
+        attachmentPasteTask?.cancel()
+        attachmentPasteTask = nil
+        attachmentPasteError = nil
+    }
+
+    private func pasteAttachments(from pasteboard: NSPasteboard) -> Bool {
+        let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            as? [URL] ?? []
+        let imageType = pasteboard.availableType(from: [.string, .png, .tiff])
+        let hasImage = imageType == .png || imageType == .tiff
+        guard !fileURLs.isEmpty || hasImage else { return false }
+
+        guard let connection, state == .attached, !closing else {
+            attachmentPasteError = "请先连接 Erhu 会话。"
+            return true
+        }
+        guard #available(macOS 26, *) else {
+            attachmentPasteError = "粘贴附件需要 macOS 26 或更新版本。"
+            return true
+        }
+        guard attachmentPasteTask == nil else {
+            NSSound.beep()
+            return true
+        }
+
+        let uploads: [ClipboardUpload]
+        if !fileURLs.isEmpty {
+            uploads = fileURLs.map { .file($0) }
+        } else {
+            let png = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff)
+                .flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+            guard let png else {
+                attachmentPasteError = "无法读取剪贴板图片。"
+                return true
+            }
+            uploads = [.screenshot(png)]
+        }
+
+        attachmentPasteTask = Task { [weak self] in
+            do {
+                var pastes: [String] = []
+                for upload in uploads {
+                    let path = try await connection.uploadClipboard(upload)
+                    try Task.checkCancellation()
+                    // Codex parses a shell-quoted image path and leaves other files as text.
+                    let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
+                    pastes.append("'\(escaped)' ")
+                }
+                guard let self else { return }
+                self.attachmentPasteTask = nil
+                for text in pastes { self.terminal.pasteText(text) }
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.attachmentPasteTask = nil
+                self.attachmentPasteError = error.localizedDescription
+            }
+        }
+        return true
+    }
+    #endif
 
     func takeOverDisplay() {
         guard state == .attached, !takingOver else { return }

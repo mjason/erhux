@@ -35,6 +35,8 @@ struct ErhuFrame: Sendable {
         case attach = 1, ready, input, output, resize, detach, exit, error, listSessions, sessionList
         case attachWithInputMethod = 11, inputMethod, takeover, takeoverResult
         case offer = 17, accept, entry, data, done, operationError, fetch, resource
+        case clipboardUpload = 25
+        case clipboardFileUpload = 26
     }
 
     let kind: Kind

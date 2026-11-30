@@ -81,6 +81,13 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
+    #if os(macOS)
+    @available(macOS 26, *)
+    func uploadClipboard(_ upload: ClipboardUpload) async throws -> String {
+        try await upload.upload(to: profile, token: token)
+    }
+    #endif
+
     func resize(_ grid: TerminalGrid) {
         queue.async { [self] in
             guard attached, !detaching, !ended else { return }
@@ -242,11 +249,7 @@ final class ErhuConnection: @unchecked Sendable {
             }
         }
         tunnelTask = Task { [weak self] in
-            let tunnel = NetworkConnection(to: profile.quicEndpoint) {
-                QUIC(alpn: ["erhu/2"]).initialMaxBidirectionalStreams(8).tls.certificateValidator { _, trust in
-                    evaluateErhuTrust(trust, profile: profile)
-                }
-            }
+            let tunnel = profile.makeTunnel(inboundStreams: 8)
             var startedAttach = false
             do {
                 try await withThrowingTaskGroup(of: Void.self) { tasks in
@@ -434,26 +437,4 @@ final class ErhuConnection: @unchecked Sendable {
         tunnelTask?.cancel()
         stream?.cancel()
     }
-}
-
-
-private extension ServerProfile {
-    var quicEndpoint: NWEndpoint {
-        .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: port))
-    }
-}
-
-private func evaluateErhuTrust(_ trust: sec_trust_t, profile: ServerProfile) -> Bool {
-    let trust = sec_trust_copy_ref(trust).takeRetainedValue()
-    guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, profile.host as CFString)) == errSecSuccess else {
-        return false
-    }
-    let anchors = profile.certificateChain
-    if !anchors.isEmpty {
-        let certificates = anchors.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
-        guard certificates.count == anchors.count,
-              SecTrustSetAnchorCertificates(trust, certificates as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else { return false }
-    }
-    return SecTrustEvaluateWithError(trust, nil)
 }
