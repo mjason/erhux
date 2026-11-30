@@ -202,6 +202,13 @@ struct WorkspaceView: View {
                     Button("分离会话", systemImage: "rectangle.portrait.and.arrow.right") { session.disconnect() }
                 }
             }
+            #if os(iOS)
+            if let privacyURL = URL(string: "https://github.com/mjason/erhux/blob/main/PRIVACY.md") {
+                Link(destination: privacyURL) {
+                    Label("隐私政策", systemImage: "hand.raised")
+                }
+            }
+            #endif
         } label: {
             Label("服务器", systemImage: "server.rack")
                 .labelStyle(.titleAndIcon)
