@@ -45,7 +45,7 @@ SwiftTerm 在终端视图进入窗口后启用 Metal，状态标记显示实际�
 
 重新生成字体时，解压 Nerd Fonts v3.5.1 的 `JetBrainsMono.zip`，在安装了 fontTools 的 Python 环境中运行 `python3 Scripts/build-terminal-fonts.py <解压目录> Resources`。
 
-按键、粘贴和终端查询回复会立即排入同一个终端发送队列。持续输出按原字节顺序分批交给 SwiftTerm，并由 QUIC 对接收积压做流控，给键盘和窗口事件留出处理时间。文件传输和网页预览继续使用独立的 QUIC 流。
+按键、鼠标、粘贴和终端查询回复会排入同一个终端发送队列。持续输出由后台队列按原字节顺序分批交给 SwiftTerm 解析，QUIC 对接收积压做流控。主线程负责输入事件和界面更新。文件传输和网页预览使用独立的 QUIC 流。
 
 远端程序可以通过 OSC 52 写入系统剪贴板中的文本。粘贴由用户在本地触发，macOS 使用 ⌘V。远端程序启用鼠标上报时，通常可按住 Shift 拖动来做本地文本选择，再按 ⌘C 复制。
 

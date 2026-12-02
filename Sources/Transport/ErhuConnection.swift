@@ -338,7 +338,7 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     /// Wait for each bounded output batch before processing later frames or asking QUIC for more bytes.
-    /// The serial connection queue stays free to send input while the main thread parses the batch.
+    /// The serial connection queue stays free to send input while the terminal parses the batch.
     private func consumeFrames(_ pending: ArraySlice<ErhuFrame>, outputOffset: Int = 0,
                                completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
         var frames = pending

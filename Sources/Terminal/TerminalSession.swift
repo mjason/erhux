@@ -43,6 +43,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private(set) var operations: [RemoteOperation] = []
     private(set) var clientName = ""
     private(set) var profile: ServerProfile?
+    private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
     private var connection: ErhuConnection?
     private var connectionID = UUID()
     private var grid = TerminalGrid(columns: 80, rows: 24)
@@ -77,7 +78,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection?.disconnect()
         connectionID = UUID()
         let currentID = connectionID
-        terminal.feed(text: "\u{1b}c")
+        let feedSender = terminal.feedSender
+        // Finish any in-flight output from the old connection before resetting the parser.
+        outputQueue.sync { feedSender.feed(text: "\u{1b}c") }
         self.profile = profile
         state = .connecting
         let screen = terminal.terminalDimensions
@@ -86,10 +89,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                                         request: .terminal(name: name == "main" ? "" : name, grid: grid),
                                         inputMethod: inputMethod) { [weak self] event in
             DispatchQueue.main.async {
-                defer {
+                guard let self, self.connectionID == currentID else {
                     if case .output(_, let consumed) = event { consumed() }
+                    return
                 }
-                guard let self, self.connectionID == currentID else { return }
                 self.handle(event)
             }
         }
@@ -122,13 +125,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 state = .attached
                 connection?.resize(grid)
             }
-        case .output(let data, _):
-            if !closing {
-                terminal.feed(byteArray: Array(data)[...])
-                #if os(macOS)
-                terminal.refreshPreeditPosition()
-                #endif
-            }
+        case .output(let data, let consumed):
+            receiveOutput(data, consumed: consumed)
         case .inputMethod(let event):
             #if os(macOS)
             if state == .attached, !closing { terminal.handleSPCInputSource(event) }
@@ -164,6 +162,23 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             finish()
         case .sessions:
             break
+        }
+    }
+
+    private func receiveOutput(_ data: Data, consumed: @escaping @Sendable () -> Void) {
+        guard !closing else { consumed(); return }
+        let feedSender = terminal.feedSender
+        let currentID = connectionID
+        outputQueue.async { [weak self] in
+            feedSender.feed(byteArray: Array(data)[...])
+            DispatchQueue.main.async { [weak self] in
+                #if os(macOS)
+                if let self, self.connectionID == currentID, !self.closing {
+                    self.terminal.refreshPreeditPosition()
+                }
+                #endif
+                consumed()
+            }
         }
     }
 
@@ -277,6 +292,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        guard state == .attached, !closing else { return }
         #if os(macOS)
         guard !terminal.suppressUncommittedInput else { return }
         #endif
