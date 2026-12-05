@@ -69,11 +69,12 @@ struct NativeTerminalStatusBar: View {
     }
 
     private func tabButton(_ tab: NativeStatusSnapshot.Tab, index: Int, height: CGFloat, maxWidth: CGFloat) -> some View {
-        let title = label(for: tab, at: index)
+        let title = tab.displayTitle(at: index)
         let selected = snapshot.activeTabID == tab.id
         let selecting = session.selectingTabID == tab.id
         let activity = tab.activity
-        let description = activity?.description
+        let subtitle = tab.processName == title ? nil : tab.processName
+        let description = [subtitle, activity?.description].compactMap { $0 }.joined(separator: " · ")
         return Button {
             session.selectTab(tab.id, epoch: snapshot.version.epoch)
         } label: {
@@ -81,6 +82,9 @@ struct NativeTerminalStatusBar: View {
                 Text(index + 1, format: .number)
                     .monospacedDigit()
                     .foregroundStyle(selected ? WorkspaceTheme.accent : WorkspaceTheme.secondary)
+                Image(systemName: tab.processSymbol)
+                    .foregroundStyle(WorkspaceTheme.secondary)
+                    .accessibilityHidden(true)
                 Text(verbatim: title)
                 if selecting {
                     ProgressView().controlSize(.mini)
@@ -102,8 +106,8 @@ struct NativeTerminalStatusBar: View {
         .disabled(session.selectingTabID != nil)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(selecting ? "切换中" : description ?? "")
-        .help(description.map { "\(title) · \($0)" } ?? title)
+        .accessibilityValue(selecting ? "切换中" : description)
+        .help(description.isEmpty ? title : "\(title) · \(description)")
         .contextMenu {
             Button("标签详情", systemImage: "info.circle") { details = .tab(tab.id) }
         }
@@ -201,8 +205,13 @@ struct NativeTerminalStatusBar: View {
         case .tab(let id):
             if let index = snapshot.tabs.firstIndex(where: { $0.id == id }) {
                 let tab = snapshot.tabs[index]
+                let title = tab.displayTitle(at: index)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: label(for: tab, at: index)).font(.headline)
+                    Text(verbatim: title).font(.headline)
+                    if let process = tab.processName, process != title {
+                        Label(process, systemImage: tab.processSymbol)
+                            .foregroundStyle(.secondary)
+                    }
                     if let description = tab.activity?.description {
                         Text(verbatim: description).foregroundStyle(.secondary)
                     }
@@ -214,8 +223,16 @@ struct NativeTerminalStatusBar: View {
         }
     }
 
-    private func label(for tab: NativeStatusSnapshot.Tab, at index: Int) -> String {
-        tab.title.isEmpty ? "Tab #\(index + 1)" : tab.title
+}
+
+private extension NativeStatusSnapshot.Tab {
+    var processSymbol: String {
+        switch processName?.lowercased() {
+        case "codex", "claude", "opencode", "gemini": "sparkles"
+        case "nvim", "vim", "vi", "hx", "helix": "pencil.line"
+        case "ssh", "mosh", "mosh-client": "network"
+        default: "terminal"
+        }
     }
 }
 

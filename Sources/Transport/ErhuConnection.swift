@@ -58,7 +58,6 @@ final class ErhuConnection: @unchecked Sendable {
     private var sawAttachResponse = false
 
     init(profile: ServerProfile, token: Data, request: Request, inputMethod: Bool = false,
-         nativeStatus: Bool = true,
          report: @escaping @Sendable (Event) -> Void) {
         self.request = request
         self.token = token
@@ -67,7 +66,7 @@ final class ErhuConnection: @unchecked Sendable {
         self.profile = profile
         self.negotiatesInputMethod = inputMethod
         if #available(macOS 26, iOS 26, *), case .terminal = request {
-            self.requestsNativeStatus = nativeStatus
+            self.requestsNativeStatus = true
         } else {
             self.requestsNativeStatus = false
         }

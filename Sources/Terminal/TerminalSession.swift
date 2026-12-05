@@ -47,7 +47,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private(set) var selectingTabID: UInt64?
     var tabSelectionError: String?
     private var showingScrollback = false
-    private var nativeStatusFailed = false
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
     private var connection: ErhuConnection?
     private var connectionID = UUID()
@@ -96,18 +95,15 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         let feedSender = terminal.feedSender
         // Finish any in-flight output from the old connection before resetting the parser.
         outputQueue.sync { feedSender.feed(text: "\u{1b}c") }
-        if self.profile?.endpoint != profile.endpoint { nativeStatusFailed = false }
         self.profile = profile
         state = .connecting
         resetNativeStatus()
         showingScrollback = false
-        let requestsNativeStatus = !nativeStatusFailed
-        nativeStatusFailed = false
         let screen = terminal.terminalDimensions
         grid = TerminalGrid(columns: screen.cols, rows: screen.rows)
         let connection = ErhuConnection(profile: profile, token: token,
                                         request: .terminal(name: name == "main" ? "" : name, grid: grid),
-                                        inputMethod: inputMethod, nativeStatus: requestsNativeStatus) { [weak self] event in
+                                        inputMethod: inputMethod) { [weak self] event in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == currentID else {
                     if case .output(_, let consumed) = event { consumed() }
@@ -202,7 +198,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             }
             finish()
         case .failed(let error):
-            if case .nativeStatusLost? = error as? ErhuError { nativeStatusFailed = true }
             state = .failed(error.localizedDescription)
             finish()
         case .sessions:

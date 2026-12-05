@@ -20,16 +20,33 @@ struct NativeStatusSnapshot: Equatable, Sendable {
     struct Tab: Decodable, Equatable, Identifiable, Sendable {
         let id: UInt64
         let title: String
+        let processName: String?
         let activity: Activity?
 
-        private enum CodingKeys: String, CodingKey { case id, title, activity }
+        private enum CodingKeys: String, CodingKey { case id, title, processName, activity }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             id = try fields.protocolID(forKey: .id)
             title = try fields.decode(String.self, forKey: .title)
+            processName = try fields.decodeIfPresent(String.self, forKey: .processName)
+                .flatMap { NativeStatusSnapshot.displayText($0, limit: 64) }
             activity = try fields.decodeIfPresent(Activity.self, forKey: .activity)
         }
+
+        func displayTitle(at index: Int) -> String {
+            let number = title.dropFirst("Tab #".count)
+            let hasDefaultTitle = title.isEmpty || (title.hasPrefix("Tab #") && !number.isEmpty
+                && number.utf8.allSatisfy { (48...57).contains($0) })
+            if hasDefaultTitle, let processName, !Self.shellNames.contains(processName.lowercased()) {
+                return processName
+            }
+            return title.isEmpty ? "Tab #\(index + 1)" : title
+        }
+
+        private static let shellNames: Set<String> = [
+            "sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "tcsh", "pwsh"
+        ]
     }
 
     struct Activity: Decodable, Equatable, Sendable {

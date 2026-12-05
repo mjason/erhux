@@ -24,7 +24,7 @@ enum ErhuError: LocalizedError {
         case .disconnected: "远端连接已关闭。"
         case .timeout: "连接超时。请检查服务器地址、UDP 端口和本地网络权限。"
         case .takenOver: "会话已被另一台设备接管。可手动重新连接。"
-        case .nativeStatusLost: "原生状态栏连接已中断。重新连接将恢复终端内嵌状态栏。"
+        case .nativeStatusLost: "原生状态栏连接已中断，请重新连接。"
         case .server(let message): message
         }
     }

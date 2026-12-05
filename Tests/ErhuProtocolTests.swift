@@ -85,4 +85,20 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertNil(tabs[2].activity?.state)
         XCTAssertNil(tabs[2].activity?.progress)
     }
+
+    func testNativeStatusUpdatesProcessNamesWithoutRenamingTabs() throws {
+        var assembler = NativeStatusSnapshot.Assembler()
+        let launched = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"codex"},{"id":"2","title":"编辑","processName":"nvim"},{"id":"3","title":""}]}"#.utf8)
+        let running = try XCTUnwrap(assembler.append(launched))
+        XCTAssertEqual(running.tabs.map(\.title), ["Tab #8", "编辑", ""])
+        XCTAssertEqual(running.tabs.enumerated().map { $0.element.displayTitle(at: $0.offset) }, ["codex", "编辑", "Tab #3"])
+        XCTAssertEqual(running.tabs[1].processName, "nvim")
+
+        let exited = Data(#"{"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"zsh"},{"id":"2","title":"编辑","processName":null}]}"#.utf8)
+        let idle = try XCTUnwrap(assembler.append(exited))
+        XCTAssertEqual(idle.tabs.map(\.id), [1, 2])
+        XCTAssertEqual(idle.tabs[0].displayTitle(at: 0), "Tab #8")
+        XCTAssertNil(idle.tabs[1].processName)
+        XCTAssertEqual(idle.tabs[1].displayTitle(at: 1), "编辑")
+    }
 }
