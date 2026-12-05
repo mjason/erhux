@@ -43,6 +43,11 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private(set) var operations: [RemoteOperation] = []
     private(set) var clientName = ""
     private(set) var profile: ServerProfile?
+    private(set) var nativeStatus: NativeStatusSnapshot?
+    private(set) var selectingTabID: UInt64?
+    var tabSelectionError: String?
+    private var showingScrollback = false
+    private var nativeStatusFailed = false
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
     private var connection: ErhuConnection?
     private var connectionID = UUID()
@@ -53,6 +58,16 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     var attachmentPasteError: String?
     private(set) var attachmentPasteTask: Task<Void, Never>?
     #endif
+
+    var statusLabel: String { takeoverNotice ?? state.label }
+
+    var isUploadingAttachment: Bool {
+        #if os(macOS)
+        attachmentPasteTask != nil
+        #else
+        false
+        #endif
+    }
 
     init(name: String) {
         self.name = name
@@ -81,13 +96,18 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         let feedSender = terminal.feedSender
         // Finish any in-flight output from the old connection before resetting the parser.
         outputQueue.sync { feedSender.feed(text: "\u{1b}c") }
+        if self.profile?.endpoint != profile.endpoint { nativeStatusFailed = false }
         self.profile = profile
         state = .connecting
+        resetNativeStatus()
+        showingScrollback = false
+        let requestsNativeStatus = !nativeStatusFailed
+        nativeStatusFailed = false
         let screen = terminal.terminalDimensions
         grid = TerminalGrid(columns: screen.cols, rows: screen.rows)
         let connection = ErhuConnection(profile: profile, token: token,
                                         request: .terminal(name: name == "main" ? "" : name, grid: grid),
-                                        inputMethod: inputMethod) { [weak self] event in
+                                        inputMethod: inputMethod, nativeStatus: requestsNativeStatus) { [weak self] event in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == currentID else {
                     if case .output(_, let consumed) = event { consumed() }
@@ -98,6 +118,24 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         }
         self.connection = connection
         connection.start()
+    }
+
+    func selectTab(_ tabID: UInt64, epoch: UInt64) {
+        guard state == .attached, !closing, !showingScrollback else { return }
+        connection?.selectTab(tabID, epoch: epoch)
+    }
+
+    func nativeStatusRow(in viewport: CGSize) -> CGRect? {
+        guard state == .attached, !showingScrollback, let row = nativeStatus?.barRow,
+              row < Int(grid.rows) else { return nil }
+        let dimensions = terminal.terminalDimensions
+        guard dimensions.rows > row else { return nil }
+        let terminalSize = terminal.getOptimalFrameSize().size
+        let rowHeight = terminalSize.height / CGFloat(dimensions.rows)
+        let bottom = CGFloat(row + 1) * rowHeight
+        guard rowHeight > 0, bottom <= viewport.height + 0.5 else { return nil }
+        return CGRect(x: 0, y: CGFloat(row) * rowHeight,
+                      width: min(viewport.width, terminalSize.width), height: rowHeight)
     }
 
     func disconnect() {
@@ -131,6 +169,12 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             #if os(macOS)
             if state == .attached, !closing { terminal.handleSPCInputSource(event) }
             #endif
+        case .nativeStatus(let snapshot):
+            if state == .attached, !closing { nativeStatus = snapshot }
+        case .selectingTab(let tabID):
+            selectingTabID = tabID
+        case .tabSelectionFailed(let message):
+            if state == .attached, !closing { tabSelectionError = message }
         case .takeoverCompleted(let detached):
             takingOver = false
             terminal.scroll(toPosition: 1)
@@ -158,6 +202,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             }
             finish()
         case .failed(let error):
+            if case .nativeStatusLost? = error as? ErhuError { nativeStatusFailed = true }
             state = .failed(error.localizedDescription)
             finish()
         case .sessions:
@@ -195,9 +240,16 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         takeoverNoticeTask?.cancel()
         takeoverNotice = nil
         clientName = ""
+        resetNativeStatus()
         operations.removeAll()
         connection = nil
         detachLifetime = nil
+    }
+
+    private func resetNativeStatus() {
+        nativeStatus = nil
+        selectingTabID = nil
+        tabSelectionError = nil
     }
 
     #if os(macOS)
@@ -302,6 +354,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {
+        // SwiftTerm reports zero when there is no scrollback or the alternate buffer is visible.
+        showingScrollback = source.canScroll && position < 1
         #if os(macOS)
         terminal.refreshPreeditPosition()
         #endif

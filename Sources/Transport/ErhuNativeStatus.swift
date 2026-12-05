@@ -1,0 +1,163 @@
+import Foundation
+
+struct ErhuCapabilities: OptionSet, Sendable {
+    let rawValue: UInt32
+
+    static let nativeStatus = Self(rawValue: 1 << 0)
+    static let inputMethod = Self(rawValue: 1 << 1)
+}
+
+struct NativeStatusSnapshot: Equatable, Sendable {
+    struct Version: Comparable, Sendable {
+        let epoch: UInt64
+        let revision: UInt64
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.epoch, lhs.revision) < (rhs.epoch, rhs.revision)
+        }
+    }
+
+    struct Tab: Decodable, Equatable, Identifiable, Sendable {
+        let id: UInt64
+        let title: String
+        let activity: Activity?
+
+        private enum CodingKeys: String, CodingKey { case id, title, activity }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.protocolID(forKey: .id)
+            title = try fields.decode(String.self, forKey: .title)
+            activity = try fields.decodeIfPresent(Activity.self, forKey: .activity)
+        }
+    }
+
+    struct Activity: Decodable, Equatable, Sendable {
+        enum State: String, Sendable {
+            case working, blocked, done, error
+        }
+
+        let state: State?
+        let app: String?
+        let progress: Int?
+
+        private enum CodingKeys: String, CodingKey { case state, app, progress }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            state = try fields.decodeIfPresent(String.self, forKey: .state).flatMap(State.init(rawValue:))
+            app = try fields.decodeIfPresent(String.self, forKey: .app)
+                .flatMap { NativeStatusSnapshot.displayText($0, limit: 32) }
+            let percent = try fields.decodeIfPresent(Int.self, forKey: .progress)
+            progress = percent.flatMap { (0...100).contains($0) ? $0 : nil }
+        }
+    }
+
+    let version: Version
+    let session: String
+    let barRow: Int?
+    let activeTabID: UInt64?
+    let metrics: String?
+    var tabs: [Tab]
+
+    struct Assembler {
+        private var published: Version?
+        private var assembly: (snapshot: NativeStatusSnapshot, nextPart: Int, parts: Int)?
+
+        mutating func append(_ payload: Data) throws -> NativeStatusSnapshot? {
+            let part = try JSONDecoder().decode(Part.self, from: payload)
+            let snapshot = part.snapshot
+            if let published, snapshot.version <= published { return nil }
+            if let assembly, snapshot.version < assembly.snapshot.version { return nil }
+
+            guard part.parts > 0, (0..<part.parts).contains(part.index) else { throw ErhuError.invalidFrame }
+            if part.index == 0 {
+                assembly = (snapshot, 1, part.parts)
+            } else {
+                guard var current = assembly, current.nextPart == part.index, current.parts == part.parts,
+                      current.snapshot.version == snapshot.version, current.snapshot.session == snapshot.session,
+                      current.snapshot.barRow == snapshot.barRow, current.snapshot.activeTabID == snapshot.activeTabID,
+                      current.snapshot.metrics == snapshot.metrics else {
+                    throw ErhuError.invalidFrame
+                }
+                current.snapshot.tabs.append(contentsOf: snapshot.tabs)
+                current.nextPart += 1
+                assembly = current
+            }
+            guard let current = assembly, current.nextPart == current.parts else { return nil }
+            let complete = current.snapshot
+            guard Set(complete.tabs.map(\.id)).count == complete.tabs.count else { throw ErhuError.invalidFrame }
+            published = complete.version
+            assembly = nil
+            return complete
+        }
+    }
+
+    private struct Part: Decodable {
+        let snapshot: NativeStatusSnapshot
+        let index: Int
+        let parts: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case epoch, revision, part, parts, session, barRow, activeTabId, metrics, tabs
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let version = Version(epoch: try fields.protocolID(forKey: .epoch),
+                                  revision: try fields.protocolID(forKey: .revision))
+            let activeID = try fields.decodeIfPresent(String.self, forKey: .activeTabId)
+            let barRow = try fields.decodeIfPresent(Int.self, forKey: .barRow)
+            let metrics = try fields.decodeIfPresent(String.self, forKey: .metrics)
+                .flatMap { NativeStatusSnapshot.displayText($0, limit: 128) }
+            let tabs = try fields.decode([Tab].self, forKey: .tabs)
+            guard activeID == nil || activeID.flatMap(UInt64.init) != nil,
+                  barRow.map({ (0..<1000).contains($0) }) ?? true else { throw ErhuError.invalidFrame }
+            snapshot = NativeStatusSnapshot(version: version, session: try fields.decode(String.self, forKey: .session),
+                                            barRow: barRow, activeTabID: activeID.flatMap(UInt64.init), metrics: metrics, tabs: tabs)
+            index = try fields.decode(Int.self, forKey: .part)
+            parts = try fields.decode(Int.self, forKey: .parts)
+        }
+    }
+
+    private static func displayText(_ text: String, limit: Int) -> String? {
+        let scalars = text.unicodeScalars.lazy.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: false
+            default: true
+            }
+        }.prefix(limit)
+        let value = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+struct NativeStatusResult: Decodable, Sendable {
+    enum Status: String, Decodable, Sendable {
+        case ok, failed
+        case staleSession = "stale_session"
+        case tabNotFound = "tab_not_found"
+    }
+
+    let requestId: UInt32
+    let status: Status
+}
+
+extension ErhuFrame {
+    static func selectTab(requestID: UInt32, epoch: UInt64, tabID: UInt64) -> Self {
+        var request = requestID.bigEndian
+        var session = epoch.bigEndian
+        var tab = tabID.bigEndian
+        var payload = withUnsafeBytes(of: &request) { Data($0) }
+        withUnsafeBytes(of: &session) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: &tab) { payload.append(contentsOf: $0) }
+        return Self(kind: .selectTab, payload: payload)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func protocolID(forKey key: Key) throws -> UInt64 {
+        guard let id = UInt64(try decode(String.self, forKey: key)) else { throw ErhuError.invalidFrame }
+        return id
+    }
+}

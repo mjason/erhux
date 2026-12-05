@@ -1,0 +1,247 @@
+import SwiftUI
+
+struct NativeTerminalStatusBar: View {
+    let snapshot: NativeStatusSnapshot
+    let session: TerminalSession
+    @State private var details: Details?
+
+    private enum Details: Hashable, Identifiable {
+        case connection
+        case tab(UInt64)
+
+        var id: Self { self }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            if #available(macOS 26, iOS 26, *) {
+                GlassEffectContainer(spacing: 2) { row(in: geometry.size) }
+            } else {
+                row(in: geometry.size)
+            }
+        }
+        .font(.caption)
+        .popover(item: $details, arrowEdge: .bottom) { detail in
+            detailView(detail)
+                .padding(14)
+                .frame(minWidth: 186, maxWidth: 320, alignment: .leading)
+                .presentationCompactAdaptation(.popover)
+        }
+        .onChange(of: snapshot.version.epoch) { _, _ in details = nil }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("终端状态栏")
+    }
+
+    private func row(in size: CGSize) -> some View {
+        HStack(spacing: 6) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 5) {
+                        ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
+                            tabButton(tab, index: index, height: size.height,
+                                      maxWidth: max(60, size.width * 0.55))
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: snapshot.activeTabID, initial: true) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+                .onChange(of: snapshot.version.epoch) { _, _ in
+                    if let id = snapshot.activeTabID { proxy.scrollTo(id) }
+                }
+            }
+            HStack(spacing: 5) {
+                if size.width >= 720, let metrics = snapshot.metrics {
+                    Text(verbatim: metrics)
+                        .monospacedDigit()
+                        .foregroundStyle(WorkspaceTheme.secondary)
+                        .accessibilityLabel("主机资源 \(metrics)")
+                }
+                if size.width >= 460 { spcButton(height: size.height) }
+                connectionButton(height: size.height, width: size.width)
+            }
+            .lineLimit(1)
+            .layoutPriority(1)
+            .padding(.trailing, 2)
+        }
+    }
+
+    private func tabButton(_ tab: NativeStatusSnapshot.Tab, index: Int, height: CGFloat, maxWidth: CGFloat) -> some View {
+        let title = label(for: tab, at: index)
+        let selected = snapshot.activeTabID == tab.id
+        let selecting = session.selectingTabID == tab.id
+        let activity = tab.activity
+        let description = activity?.description
+        return Button {
+            session.selectTab(tab.id, epoch: snapshot.version.epoch)
+        } label: {
+            HStack(spacing: 5) {
+                Text(index + 1, format: .number)
+                    .monospacedDigit()
+                    .foregroundStyle(selected ? WorkspaceTheme.accent : WorkspaceTheme.secondary)
+                Text(verbatim: title)
+                if selecting {
+                    ProgressView().controlSize(.mini)
+                        .accessibilityHidden(true)
+                } else if let activity {
+                    activityIndicator(activity)
+                }
+            }
+            .lineLimit(1)
+            .fontWeight(selected ? .semibold : .regular)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, maxWidth: maxWidth, minHeight: height - 4, maxHeight: height - 4)
+            .fixedSize(horizontal: true, vertical: false)
+            .modifier(StatusCapsule(tint: selected ? WorkspaceTheme.accent.opacity(0.28) : nil))
+            .frame(height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(session.selectingTabID != nil)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(selecting ? "切换中" : description ?? "")
+        .help(description.map { "\(title) · \($0)" } ?? title)
+        .contextMenu {
+            Button("标签详情", systemImage: "info.circle") { details = .tab(tab.id) }
+        }
+    }
+
+    private func spcButton(height: CGFloat) -> some View {
+        Button {
+            session.sendKey([4])
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: "Ctrl-D").monospaced()
+                Text(verbatim: "SPC").foregroundStyle(WorkspaceTheme.secondary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: height - 4)
+            .modifier(StatusCapsule())
+            .frame(height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("打开 SPC 菜单")
+        .help("打开 SPC 菜单（Ctrl-D）")
+    }
+
+    private func connectionButton(height: CGFloat, width: CGFloat) -> some View {
+        let summary = [snapshot.session, session.statusLabel, session.renderer, snapshot.metrics ?? "",
+                       session.isUploadingAttachment ? "正在上传附件" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        return Button {
+            details = .connection
+        } label: {
+            HStack(spacing: 5) {
+                if !snapshot.session.isEmpty {
+                    Text(verbatim: snapshot.session)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: width >= 520 ? 96 : 50)
+                }
+                Image(systemName: "link").foregroundStyle(WorkspaceTheme.online)
+                if width >= 380 {
+                    Text(session.statusLabel)
+                        .foregroundStyle(WorkspaceTheme.online)
+                        .frame(maxWidth: 96)
+                }
+                if !session.renderer.isEmpty, width >= 310 {
+                    Label(session.renderer, systemImage: "cpu")
+                        .foregroundStyle(WorkspaceTheme.secondary)
+                }
+                if session.isUploadingAttachment {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: height - 4)
+            .fixedSize(horizontal: true, vertical: false)
+            .modifier(StatusCapsule())
+            .frame(height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("连接详情")
+        .accessibilityValue(summary)
+        .help(summary)
+    }
+
+    @ViewBuilder
+    private func activityIndicator(_ activity: NativeStatusSnapshot.Activity) -> some View {
+        switch activity.state {
+        case .working:
+            ProgressView().controlSize(.mini).accessibilityHidden(true)
+        case .blocked:
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+        case .done:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(WorkspaceTheme.online).accessibilityHidden(true)
+        case .error:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func detailView(_ detail: Details) -> some View {
+        switch detail {
+        case .connection:
+            VStack(alignment: .leading, spacing: 8) {
+                Label(session.statusLabel, systemImage: "link").font(.headline)
+                if !snapshot.session.isEmpty { Label(snapshot.session, systemImage: "terminal") }
+                if !session.renderer.isEmpty { Label(session.renderer, systemImage: "cpu") }
+                if let metrics = snapshot.metrics { Label(metrics, systemImage: "chart.bar.xaxis") }
+                if session.isUploadingAttachment {
+                    ProgressView("正在上传附件").controlSize(.small)
+                }
+            }
+        case .tab(let id):
+            if let index = snapshot.tabs.firstIndex(where: { $0.id == id }) {
+                let tab = snapshot.tabs[index]
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: label(for: tab, at: index)).font(.headline)
+                    if let description = tab.activity?.description {
+                        Text(verbatim: description).foregroundStyle(.secondary)
+                    }
+                    if tab.activity?.state == .working, let progress = tab.activity?.progress {
+                        ProgressView(value: Double(progress), total: 100)
+                    }
+                }
+            }
+        }
+    }
+
+    private func label(for tab: NativeStatusSnapshot.Tab, at index: Int) -> String {
+        tab.title.isEmpty ? "Tab #\(index + 1)" : tab.title
+    }
+}
+
+private struct StatusCapsule: ViewModifier {
+    var tint: Color?
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, iOS 26, *) {
+            content.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
+        } else {
+            content.glassPanel(in: Capsule())
+        }
+    }
+}
+
+private extension NativeStatusSnapshot.Activity {
+    var description: String? {
+        let label: String
+        switch state {
+        case .working: label = "工作中"
+        case .blocked: label = "等待操作"
+        case .done: label = "已完成"
+        case .error: label = "出错"
+        case nil: return nil
+        }
+        let percentage = progress.map { "\($0.formatted(.percent.scale(1)))" }
+        return [app, label, percentage].compactMap { $0 }.joined(separator: " · ")
+    }
+}

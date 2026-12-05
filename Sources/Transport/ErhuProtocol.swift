@@ -10,6 +10,7 @@ enum ErhuError: LocalizedError {
     case disconnected
     case timeout
     case takenOver
+    case nativeStatusLost
     case server(String)
 
     var errorDescription: String? {
@@ -23,6 +24,7 @@ enum ErhuError: LocalizedError {
         case .disconnected: "远端连接已关闭。"
         case .timeout: "连接超时。请检查服务器地址、UDP 端口和本地网络权限。"
         case .takenOver: "会话已被另一台设备接管。可手动重新连接。"
+        case .nativeStatusLost: "原生状态栏连接已中断。重新连接将恢复终端内嵌状态栏。"
         case .server(let message): message
         }
     }
@@ -37,6 +39,7 @@ struct ErhuFrame: Sendable {
         case offer = 17, accept, entry, data, done, operationError, fetch, resource
         case clipboardUpload = 25
         case clipboardFileUpload = 26
+        case attachWithCapabilities = 27, readyWithCapabilities, statusSnapshot, selectTab, statusResult
     }
 
     let kind: Kind
@@ -55,6 +58,13 @@ struct ErhuFrame: Sendable {
         payload.append(size.encoded)
         payload.append(contentsOf: name.utf8)
         return Self(kind: inputMethod ? .attachWithInputMethod : .attach, payload: payload)
+    }
+
+    static func attach(token: Data, size: TerminalGrid, name: String, capabilities: ErhuCapabilities) -> Self {
+        var mask = capabilities.rawValue.bigEndian
+        var payload = withUnsafeBytes(of: &mask) { Data($0) }
+        payload.append(attach(token: token, size: size, name: name).payload)
+        return Self(kind: .attachWithCapabilities, payload: payload)
     }
 
     static func takeover(id: UInt32, grid: TerminalGrid) -> Self {

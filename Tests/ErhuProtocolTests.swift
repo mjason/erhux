@@ -25,4 +25,64 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(file.kind.rawValue, 26)
         XCTAssertEqual(file.payload, token + Data(name.utf8))
     }
+
+    func testNativeStatusHandshakeAndSelectionWireFormats() {
+        let token = Data(repeating: 42, count: 32)
+        let grid = TerminalGrid(columns: 100, rows: 40)
+        let legacy = ErhuFrame.attach(token: token, size: grid, name: "main")
+        let attach = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeStatus, .inputMethod])
+        XCTAssertEqual(attach.kind.rawValue, 27)
+        XCTAssertEqual(attach.payload, Data([0, 0, 0, 3]) + legacy.payload)
+
+        let selection = ErhuFrame.selectTab(requestID: 42, epoch: 1, tabID: 3)
+        XCTAssertEqual(selection.encoded, Data([
+            30, 0, 0, 0, 20, 0, 0, 0, 42,
+            0, 0, 0, 0, 0, 0, 0, 1,
+            0, 0, 0, 0, 0, 0, 0, 3
+        ]))
+    }
+
+    func testNativeStatusPublishesCompleteSnapshotsAndResetsRevisionAtNewEpoch() throws {
+        var assembler = NativeStatusSnapshot.Assembler()
+        let first = Data(#"{"epoch":"1","revision":"10","part":0,"parts":2,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"3","title":"终端"}]}"#.utf8)
+        let second = Data(#"{"epoch":"1","revision":"10","part":1,"parts":2,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"8","title":"日志"}]}"#.utf8)
+        let older = Data(#"{"epoch":"1","revision":"9","part":0,"parts":1,"session":"main","barRow":24,"activeTabId":null,"tabs":[]}"#.utf8)
+        let switching = Data(#"{"epoch":"2","revision":"1","part":0,"parts":1,"session":"","barRow":null,"activeTabId":null,"tabs":[]}"#.utf8)
+
+        XCTAssertNil(try assembler.append(first))
+        XCTAssertNil(try assembler.append(older))
+        let snapshot = try XCTUnwrap(assembler.append(second))
+        XCTAssertEqual(snapshot.tabs.map(\.id), [3, 8])
+        XCTAssertEqual(snapshot.activeTabID, 8)
+        XCTAssertEqual(snapshot.barRow, 23)
+        XCTAssertNil(try assembler.append(older))
+
+        let transition = try XCTUnwrap(assembler.append(switching))
+        XCTAssertEqual(transition.version.epoch, 2)
+        XCTAssertNil(transition.barRow)
+        XCTAssertTrue(transition.tabs.isEmpty)
+        XCTAssertNil(try assembler.append(second))
+    }
+
+    func testNativeStatusRejectsMissingFirstPart() {
+        var assembler = NativeStatusSnapshot.Assembler()
+        let second = Data(#"{"epoch":"1","revision":"1","part":1,"parts":2,"session":"main","barRow":23,"activeTabId":null,"tabs":[]}"#.utf8)
+        XCTAssertThrowsError(try assembler.append(second))
+    }
+
+    func testNativeStatusReadsHostMetricsAndProgramActivity() throws {
+        var assembler = NativeStatusSnapshot.Assembler()
+        let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","metrics":"CPU 17% · RAM 4/16G · GPU 9%","tabs":[{"id":"1","title":"Agent","activity":{"state":"working","app":"Co\u202Edex","progress":45}},{"id":"2","title":"Shell"},{"id":"3","title":"Future","activity":{"state":"queued","progress":101}}]}"#.utf8)
+        let snapshot = try XCTUnwrap(assembler.append(payload))
+        let tabs = snapshot.tabs
+
+        XCTAssertEqual(snapshot.metrics, "CPU 17% · RAM 4/16G · GPU 9%")
+
+        XCTAssertEqual(tabs[0].activity?.state, .working)
+        XCTAssertEqual(tabs[0].activity?.app, "Codex")
+        XCTAssertEqual(tabs[0].activity?.progress, 45)
+        XCTAssertNil(tabs[1].activity)
+        XCTAssertNil(tabs[2].activity?.state)
+        XCTAssertNil(tabs[2].activity?.progress)
+    }
 }

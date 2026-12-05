@@ -49,10 +49,8 @@ final class RemoteOperation: Identifiable, Sendable {
     func cancel() { cancelSignal.finish() }
 
     @available(macOS 26, iOS 26, *)
-    static func serve(_ stream: ErhuOperationStream, report: (RemoteOperation) -> Void) async {
+    static func serve(_ initial: ErhuFrame, on stream: ErhuOperationStream, report: (RemoteOperation) -> Void) async {
         do {
-            let initial = try await stream.next()
-            guard initial.kind == .offer else { throw ErhuError.unexpectedFrame }
             let offer = try JSONDecoder().decode(OperationOffer.self, from: initial.payload)
             try TransferPath.validateName(offer.name)
             let operation = RemoteOperation(offer: offer)

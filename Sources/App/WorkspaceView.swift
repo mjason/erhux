@@ -63,7 +63,7 @@ struct WorkspaceView: View {
                 terminalPane.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if session.state == .attached { terminalKeys }
                 #endif
-                status
+                if session.nativeStatus == nil { status }
             }
             #if os(macOS)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -103,6 +103,14 @@ struct WorkspaceView: View {
             Button("好", role: .cancel) { session.takeoverError = nil }
         } message: {
             Text(session.takeoverError ?? "")
+        }
+        .alert("无法切换标签", isPresented: Binding(
+            get: { session.tabSelectionError != nil },
+            set: { if !$0 { session.tabSelectionError = nil } }
+        )) {
+            Button("好", role: .cancel) { session.tabSelectionError = nil }
+        } message: {
+            Text(session.tabSelectionError ?? "")
         }
         #if os(macOS)
         .alert("无法粘贴附件", isPresented: Binding(
@@ -162,6 +170,17 @@ struct WorkspaceView: View {
         ZStack {
             TerminalSurface(terminal: session.terminal)
                 .id(session.id)
+                .overlay(alignment: .topLeading) {
+                    if let snapshot = session.nativeStatus, snapshot.barRow != nil {
+                        GeometryReader { geometry in
+                            if let row = session.nativeStatusRow(in: geometry.size) {
+                                NativeTerminalStatusBar(snapshot: snapshot, session: session)
+                                .frame(width: row.width, height: row.height)
+                                .offset(y: row.minY)
+                            }
+                        }
+                    }
+                }
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .opacity(session.state == .idle ? 0 : 1)
@@ -259,15 +278,13 @@ struct WorkspaceView: View {
 
     private var status: some View {
         HStack(spacing: 11) {
-            Label(session.takeoverNotice ?? session.state.label, systemImage: session.state == .attached ? "link" : "link.badge.plus")
+            Label(session.statusLabel, systemImage: session.state == .attached ? "link" : "link.badge.plus")
                 .foregroundStyle(session.state == .attached ? WorkspaceTheme.online : WorkspaceTheme.secondary)
-            #if os(macOS)
-            if session.attachmentPasteTask != nil {
+            if session.isUploadingAttachment {
                 Divider().frame(height: 10)
                 Label("正在上传附件", systemImage: "arrow.up.circle")
                     .foregroundStyle(WorkspaceTheme.secondary)
             }
-            #endif
             if !session.renderer.isEmpty {
                 Divider().frame(height: 10)
                 Label(session.renderer, systemImage: "cpu")

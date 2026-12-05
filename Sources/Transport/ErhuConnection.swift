@@ -13,6 +13,9 @@ final class ErhuConnection: @unchecked Sendable {
         case attached(client: String)
         case output(Data, consumed: @Sendable () -> Void)
         case inputMethod(InputMethodEvent)
+        case nativeStatus(NativeStatusSnapshot?)
+        case selectingTab(UInt64?)
+        case tabSelectionFailed(String)
         case takeoverCompleted(detached: UInt16)
         case takeoverFailed(String)
         case sessions(SessionList)
@@ -26,6 +29,7 @@ final class ErhuConnection: @unchecked Sendable {
     private let profile: ServerProfile
     private var stream: NWConnection?
     private var tunnelTask: Task<Void, Never>?
+    private var tunnelAttempt = UUID()
     private var outbound: AsyncStream<TunnelWrite>.Continuation?
     private struct TunnelWrite: Sendable {
         let frame: ErhuFrame
@@ -44,9 +48,17 @@ final class ErhuConnection: @unchecked Sendable {
     private var detaching = false
     private var ended = false
     private var negotiatesInputMethod: Bool
+    private var requestsNativeStatus: Bool
+    private var nativeStatusEnabled = false
+    private var statusChannelClosed = false
+    private var statusWriter: AsyncStream<ErhuFrame>.Continuation?
+    private var statusSnapshot: NativeStatusSnapshot?
+    private var nextTabRequestID: UInt32 = 0
+    private var pendingTabRequest: UInt32?
     private var sawAttachResponse = false
 
     init(profile: ServerProfile, token: Data, request: Request, inputMethod: Bool = false,
+         nativeStatus: Bool = true,
          report: @escaping @Sendable (Event) -> Void) {
         self.request = request
         self.token = token
@@ -54,6 +66,11 @@ final class ErhuConnection: @unchecked Sendable {
 
         self.profile = profile
         self.negotiatesInputMethod = inputMethod
+        if #available(macOS 26, iOS 26, *), case .terminal = request {
+            self.requestsNativeStatus = nativeStatus
+        } else {
+            self.requestsNativeStatus = false
+        }
     }
 
     func start() {
@@ -95,6 +112,19 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
+    func selectTab(_ id: UInt64, epoch: UInt64) {
+        queue.async { [self] in
+            guard attached, !detaching, !ended, nativeStatusEnabled, !statusChannelClosed, pendingTabRequest == nil,
+                  let statusWriter, let statusSnapshot, statusSnapshot.version.epoch == epoch,
+                  statusSnapshot.barRow != nil, statusSnapshot.activeTabID != id,
+                  statusSnapshot.tabs.contains(where: { $0.id == id }) else { return }
+            nextTabRequestID &+= 1
+            statusWriter.yield(.selectTab(requestID: nextTabRequestID, epoch: epoch, tabID: id))
+            pendingTabRequest = nextTabRequestID
+            report(.selectingTab(id))
+        }
+    }
+
     func takeOver(_ grid: TerminalGrid) {
         queue.async { [self] in
             guard attached, !detaching, !ended else {
@@ -127,9 +157,9 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
-    private func scheduleTimeout(seconds: Int) {
+    private func scheduleTimeout(seconds: Int, error: ErhuError = .timeout) {
         deadline?.cancel()
-        let timeout = DispatchWorkItem { [weak self] in self?.end(.failed(ErhuError.timeout)) }
+        let timeout = DispatchWorkItem { [weak self] in self?.end(.failed(error)) }
         deadline = timeout
         queue.asyncAfter(deadline: .now() + .seconds(seconds), execute: timeout)
     }
@@ -232,12 +262,15 @@ final class ErhuConnection: @unchecked Sendable {
 
     @available(macOS 26, iOS 26, *)
     private func startTunnel() {
+        let attempt = UUID()
+        tunnelAttempt = attempt
         let (writes, writer) = AsyncStream<TunnelWrite>.makeStream()
         outbound = writer
         let profile = self.profile
         let token = self.token
         let request = self.request
         let inputMethod = negotiatesInputMethod
+        let nativeStatus = requestsNativeStatus
         let onOffer: @Sendable (RemoteOperation) -> Void = { [weak self] operation in
             guard let self else { operation.reject(); return }
             self.queue.async { [weak self] in
@@ -253,17 +286,35 @@ final class ErhuConnection: @unchecked Sendable {
             var startedAttach = false
             do {
                 try await withThrowingTaskGroup(of: Void.self) { tasks in
-                    tasks.addTask {
-                        try await tunnel.inboundStreams { stream in
+                    tasks.addTask { [weak self] in
+                        try await tunnel.inboundStreams { [weak self] stream in
                             guard stream.directionality == .bidirectional else { return }
-                            await RemoteOperation.serve(ErhuOperationStream(stream), report: onOffer)
+                            let channel = ErhuOperationStream(stream)
+                            do {
+                                let initial = try await channel.next()
+                                switch initial.kind {
+                                case .offer:
+                                    await RemoteOperation.serve(initial, on: channel, report: onOffer)
+                                case .statusSnapshot where nativeStatus:
+                                    await self?.serveStatus(initial, on: channel, attempt: attempt)
+                                default:
+                                    throw ErhuError.unexpectedFrame
+                                }
+                            } catch {
+                                try? await channel.send(.operationError, Data("Invalid stream".utf8), finish: true)
+                            }
                         }
                     }
                     let stream = try await tunnel.openStream()
                     tunnel.keepalive = .seconds(10)
                     guard case .terminal(let name, let grid) = request else { throw ErhuError.unexpectedFrame }
+                    var capabilities: ErhuCapabilities = .nativeStatus
+                    if inputMethod { capabilities.insert(.inputMethod) }
+                    let attach: ErhuFrame = nativeStatus
+                        ? .attach(token: token, size: grid, name: name, capabilities: capabilities)
+                        : .attach(token: token, size: grid, name: name, inputMethod: inputMethod)
                     startedAttach = true
-                    try await stream.send(ErhuFrame.attach(token: token, size: grid, name: name, inputMethod: inputMethod).encoded)
+                    try await stream.send(attach.encoded)
                     tasks.addTask {
                         for await write in writes {
                             try await stream.send(write.frame.encoded, endOfStream: write.finish)
@@ -290,12 +341,13 @@ final class ErhuConnection: @unchecked Sendable {
                     let closedBeforeResponse = startedAttach && (error is CleanStreamEnd || self.isPeerClose(error))
                     let takenOver = tunnel.applicationError.code == TakeoverResult.peerCloseCode
                     self.queue.async { [weak self] in
+                        guard let self, self.tunnelAttempt == attempt, !self.ended else { return }
                         if takenOver {
-                            self?.end(.failed(ErhuError.takenOver))
+                            self.end(.failed(ErhuError.takenOver))
                         } else if closedBeforeResponse {
-                            self?.attachmentStreamEnded(error: error is CleanStreamEnd ? ErhuError.disconnected : error)
+                            self.attachmentStreamEnded(error: error is CleanStreamEnd ? ErhuError.disconnected : error)
                         } else {
-                            self?.end(.failed(error))
+                            self.end(.failed(error))
                         }
                     }
                 }
@@ -312,12 +364,14 @@ final class ErhuConnection: @unchecked Sendable {
 
     private func attachmentStreamEnded(error: Error = ErhuError.disconnected) {
         guard !ended else { return }
-        // Code 11 is unknown to old servers. Retry once only after TLS/attach and before any response.
-        guard negotiatesInputMethod, !attached, !sawAttachResponse else {
-            end(.failed(error))
+        // Older servers close the stream on an unknown attach frame, before replying.
+        guard !attached, !sawAttachResponse, requestsNativeStatus || negotiatesInputMethod else {
+            end(.failed(nativeStatusEnabled && !detaching ? ErhuError.nativeStatusLost : error))
             return
         }
-        negotiatesInputMethod = false
+        if requestsNativeStatus { requestsNativeStatus = false }
+        else { negotiatesInputMethod = false }
+        clearStatusChannel()
         let oldStream = stream
         stream = nil
         oldStream?.cancel()
@@ -327,6 +381,104 @@ final class ErhuConnection: @unchecked Sendable {
         decoder = ErhuFrame.Decoder()
         legacyStateError = nil
         startTransport()
+    }
+
+    @available(macOS 26, iOS 26, *)
+    private func serveStatus(_ initial: ErhuFrame, on stream: ErhuOperationStream, attempt: UUID) async {
+        let (frames, writer) = AsyncStream<ErhuFrame>.makeStream()
+        let registered = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let accepted = tunnelAttempt == attempt && !ended && requestsNativeStatus
+                    && (!attached || nativeStatusEnabled) && statusWriter == nil && !statusChannelClosed
+                if accepted { statusWriter = writer }
+                continuation.resume(returning: accepted)
+            }
+        }
+        guard registered else {
+            try? await stream.finish()
+            return
+        }
+        defer {
+            writer.finish()
+            queue.async { [self] in
+                guard tunnelAttempt == attempt, !ended, !detaching else { return }
+                statusChannelClosed = true
+                if nativeStatusEnabled {
+                    report(.nativeStatus(nil))
+                    report(.selectingTab(nil))
+                    // Give the terminal stream time to report a more specific close reason, such as takeover.
+                    scheduleTimeout(seconds: 1, error: .nativeStatusLost)
+                }
+            }
+        }
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { tasks in
+                tasks.addTask {
+                    for await frame in frames { try await stream.send(frame.kind, frame.payload) }
+                }
+                tasks.addTask { [self] in
+                    var assembler = NativeStatusSnapshot.Assembler()
+                    var frame = initial
+                    while !Task.isCancelled {
+                        switch frame.kind {
+                        case .statusSnapshot:
+                            if let snapshot = try assembler.append(frame.payload) {
+                                queue.async { [self] in
+                                    guard tunnelAttempt == attempt, !ended, !detaching else { return }
+                                    acceptStatusSnapshot(snapshot)
+                                }
+                            }
+                        case .statusResult:
+                            let result = try JSONDecoder().decode(NativeStatusResult.self, from: frame.payload)
+                            queue.async { [self] in
+                                guard tunnelAttempt == attempt, !ended, !detaching else { return }
+                                acceptStatusResult(result)
+                            }
+                        default:
+                            throw ErhuError.unexpectedFrame
+                        }
+                        frame = try await stream.next()
+                    }
+                }
+                defer { tasks.cancelAll() }
+                _ = try await tasks.next()
+            }
+        } catch {
+            // Let the server close the associated terminal stream on a broken status channel.
+            try? await stream.finish()
+        }
+    }
+
+    private func acceptStatusSnapshot(_ snapshot: NativeStatusSnapshot) {
+        if attached && !nativeStatusEnabled { return }
+        if statusSnapshot?.version.epoch != snapshot.version.epoch, pendingTabRequest != nil {
+            pendingTabRequest = nil
+            report(.selectingTab(nil))
+        }
+        statusSnapshot = snapshot
+        if nativeStatusEnabled {
+            deadline?.cancel()
+            report(.nativeStatus(snapshot))
+        }
+    }
+
+    private func acceptStatusResult(_ result: NativeStatusResult) {
+        guard nativeStatusEnabled, pendingTabRequest == result.requestId else { return }
+        pendingTabRequest = nil
+        report(.selectingTab(nil))
+        switch result.status {
+        case .ok, .staleSession: break
+        case .tabNotFound: report(.tabSelectionFailed("该标签已关闭。"))
+        case .failed: report(.tabSelectionFailed("服务端未能切换标签。"))
+        }
+    }
+
+    private func clearStatusChannel() {
+        statusWriter?.finish()
+        statusWriter = nil
+        statusSnapshot = nil
+        pendingTabRequest = nil
+        statusChannelClosed = false
     }
 
     private func consumeTunnelFrames(_ frames: [ErhuFrame]) async throws {
@@ -399,10 +551,16 @@ final class ErhuConnection: @unchecked Sendable {
         switch (request, frame.kind) {
         case (.sessions, .sessionList):
             end(.sessions(try JSONDecoder().decode(SessionList.self, from: frame.payload)))
-        case (.terminal, .ready) where !attached && !frame.payload.isEmpty:
-            deadline?.cancel()
-            attached = true
-            report(.attached(client: String(decoding: frame.payload, as: UTF8.self)))
+        case (.terminal, .ready) where !attached && !requestsNativeStatus:
+            try finishAttach(name: frame.payload)
+        case (.terminal, .readyWithCapabilities) where !attached && requestsNativeStatus:
+            guard frame.payload.count > 4 else { throw ErhuError.invalidFrame }
+            let bits = frame.payload.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            let enabled = ErhuCapabilities(rawValue: bits)
+            negotiatesInputMethod = negotiatesInputMethod && enabled.contains(.inputMethod)
+            nativeStatusEnabled = enabled.contains(.nativeStatus)
+            if !nativeStatusEnabled { clearStatusChannel() }
+            try finishAttach(name: frame.payload.dropFirst(4))
         case (.terminal, .takeoverResult) where attached:
             let result = try TakeoverResult(payload: frame.payload)
             guard pendingTakeover?.id == result.id else { return }
@@ -420,12 +578,24 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
+    private func finishAttach(name: Data) throws {
+        guard !name.isEmpty else { throw ErhuError.invalidFrame }
+        deadline?.cancel()
+        if nativeStatusEnabled && statusChannelClosed { throw ErhuError.nativeStatusLost }
+        attached = true
+        report(.attached(client: String(decoding: name, as: UTF8.self)))
+        guard nativeStatusEnabled else { return }
+        if let statusSnapshot { report(.nativeStatus(statusSnapshot)) }
+        else { scheduleTimeout(seconds: 8, error: .nativeStatusLost) }
+    }
+
     private func end(_ event: Event) {
         guard !ended else { return }
         ended = true
         deadline?.cancel()
         pendingTakeover?.timeout.cancel()
         outbound?.finish()
+        clearStatusChannel()
         tunnelTask?.cancel()
         stream?.cancel()
         report(event)
@@ -434,6 +604,7 @@ final class ErhuConnection: @unchecked Sendable {
     deinit {
         pendingTakeover?.timeout.cancel()
         outbound?.finish()
+        statusWriter?.finish()
         tunnelTask?.cancel()
         stream?.cancel()
     }
