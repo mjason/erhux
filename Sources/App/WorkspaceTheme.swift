@@ -66,14 +66,34 @@ enum WorkspaceTheme {
     }
 
     @MainActor
-    private static let terminalFont: NativeFont = {
+    static func terminalIconFont(size: CGFloat) -> CTFont {
+        CTFontCreateWithName(terminalFontName as CFString, size, nil)
+    }
+
+    @MainActor
+    static let captionCapHeight: CGFloat = {
+        #if os(macOS)
+        return NativeFont.preferredFont(forTextStyle: .caption1).capHeight
+        #else
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        return NativeFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).capHeight
+        #endif
+    }()
+
+    @MainActor
+    private static let terminalFontName: String = {
         // SwiftTerm derives ANSI bold and italic faces from the primary font's family.
         for face in ["Regular", "Bold", "Italic", "BoldItalic"] {
             if let url = Bundle.main.url(forResource: "ErhuXTerminal-\(face)", withExtension: "ttf") {
                 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
         }
-        let base = NativeFont(name: "ErhuXTerminal-Regular", size: fontSize)
+        return "ErhuXTerminal-Regular"
+    }()
+
+    @MainActor
+    private static let terminalFont: NativeFont = {
+        let base = NativeFont(name: terminalFontName, size: fontSize)
             ?? NativeFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         guard let chinese = NativeFont(name: "PingFangSC-Regular", size: fontSize) else { return base }
         let cascade = [CTFontCopyFontDescriptor(chinese as CTFont)]

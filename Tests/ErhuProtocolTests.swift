@@ -93,12 +93,31 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(running.tabs.map(\.title), ["Tab #8", "编辑", ""])
         XCTAssertEqual(running.tabs.enumerated().map { $0.element.displayTitle(at: $0.offset) }, ["codex", "编辑", "Tab #3"])
         XCTAssertEqual(running.tabs[1].processName, "nvim")
+        XCTAssertEqual(TerminalProcessIcon(processName: running.tabs[0].processName), .symbol("sparkles"))
 
         let exited = Data(#"{"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"zsh"},{"id":"2","title":"编辑","processName":null}]}"#.utf8)
         let idle = try XCTUnwrap(assembler.append(exited))
         XCTAssertEqual(idle.tabs.map(\.id), [1, 2])
         XCTAssertEqual(idle.tabs[0].displayTitle(at: 0), "Tab #8")
+        XCTAssertEqual(TerminalProcessIcon(processName: idle.tabs[0].processName), .symbol("terminal"))
         XCTAssertNil(idle.tabs[1].processName)
         XCTAssertEqual(idle.tabs[1].displayTitle(at: 1), "编辑")
+    }
+
+    func testTerminalProcessIconsMatchAliasesAndVersionedExecutables() {
+        let groups: [(TerminalProcessIcon, [String])] = [
+            (.symbol("arrow.up.right.circle"), ["agy", "Antigravity"]),
+            (.glyph("\u{f0320}"), ["python", "Python3.12", "pythonw3", "pypy3", "ipython"]),
+            (.glyph("\u{f219}"), ["ruby", "ruby3.3", "jruby", "irb", "bundle"]),
+            (.glyph("\u{e7a8}"), ["rustc", "cargo"]),
+            (.glyph("\u{e83a}"), ["nvim", "neovim"]),
+            (.symbol("terminal"), ["zsh", "python3-config", "ruby3.3.", "unknown"])
+        ]
+        for (icon, names) in groups {
+            for name in names {
+                XCTAssertEqual(TerminalProcessIcon(processName: name), icon, name)
+            }
+        }
+        XCTAssertEqual(TerminalProcessIcon(processName: nil), .symbol("terminal"))
     }
 }

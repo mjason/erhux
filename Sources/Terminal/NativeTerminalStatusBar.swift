@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 
 struct NativeTerminalStatusBar: View {
@@ -14,11 +15,7 @@ struct NativeTerminalStatusBar: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if #available(macOS 26, iOS 26, *) {
-                GlassEffectContainer(spacing: 2) { row(in: geometry.size) }
-            } else {
-                row(in: geometry.size)
-            }
+            row(in: geometry.size)
         }
         .font(.caption)
         .popover(item: $details, arrowEdge: .bottom) { detail in
@@ -36,15 +33,18 @@ struct NativeTerminalStatusBar: View {
         HStack(spacing: 6) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 5) {
-                        ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
-                            tabButton(tab, index: index, height: size.height,
-                                      maxWidth: max(60, size.width * 0.55))
+                    StatusGlassGroup {
+                        HStack(spacing: 5) {
+                            ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
+                                tabButton(tab, index: index, height: size.height,
+                                          maxWidth: max(60, size.width * 0.55))
+                            }
                         }
+                        .padding(.horizontal, 2)
                     }
-                    .padding(.horizontal, 2)
                 }
                 .scrollIndicators(.hidden)
+                .clipped()
                 .onChange(of: snapshot.activeTabID, initial: true) { _, id in
                     if let id { proxy.scrollTo(id) }
                 }
@@ -52,15 +52,17 @@ struct NativeTerminalStatusBar: View {
                     if let id = snapshot.activeTabID { proxy.scrollTo(id) }
                 }
             }
-            HStack(spacing: 5) {
-                if size.width >= 720, let metrics = snapshot.metrics {
-                    Text(verbatim: metrics)
-                        .monospacedDigit()
-                        .foregroundStyle(WorkspaceTheme.secondary)
-                        .accessibilityLabel("主机资源 \(metrics)")
+            StatusGlassGroup {
+                HStack(spacing: 5) {
+                    if size.width >= 720, let metrics = snapshot.metrics {
+                        Text(verbatim: metrics)
+                            .monospacedDigit()
+                            .foregroundStyle(WorkspaceTheme.secondary)
+                            .accessibilityLabel("主机资源 \(metrics)")
+                    }
+                    if size.width >= 460 { spcButton(height: size.height) }
+                    connectionButton(height: size.height, width: size.width)
                 }
-                if size.width >= 460 { spcButton(height: size.height) }
-                connectionButton(height: size.height, width: size.width)
             }
             .lineLimit(1)
             .layoutPriority(1)
@@ -78,17 +80,15 @@ struct NativeTerminalStatusBar: View {
         return Button {
             session.selectTab(tab.id, epoch: snapshot.version.epoch)
         } label: {
-            HStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(index + 1, format: .number)
                     .monospacedDigit()
                     .foregroundStyle(selected ? WorkspaceTheme.accent : WorkspaceTheme.secondary)
-                Image(systemName: tab.processSymbol)
+                TerminalStatusIcon(icon: TerminalProcessIcon(processName: tab.processName))
                     .foregroundStyle(WorkspaceTheme.secondary)
-                    .accessibilityHidden(true)
                 Text(verbatim: title)
                 if selecting {
-                    ProgressView().controlSize(.mini)
-                        .accessibilityHidden(true)
+                    loadingIndicator
                 } else if let activity {
                     activityIndicator(activity)
                 }
@@ -117,7 +117,7 @@ struct NativeTerminalStatusBar: View {
         Button {
             session.sendKey([4])
         } label: {
-            HStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: "Ctrl-D").monospaced()
                 Text(verbatim: "SPC").foregroundStyle(WorkspaceTheme.secondary)
             }
@@ -139,24 +139,28 @@ struct NativeTerminalStatusBar: View {
         return Button {
             details = .connection
         } label: {
-            HStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 if !snapshot.session.isEmpty {
                     Text(verbatim: snapshot.session)
                         .truncationMode(.middle)
                         .frame(maxWidth: width >= 520 ? 96 : 50)
                 }
-                Image(systemName: "link").foregroundStyle(WorkspaceTheme.online)
+                TerminalStatusIcon(icon: .symbol("link"))
+                    .foregroundStyle(WorkspaceTheme.online)
                 if width >= 380 {
                     Text(session.statusLabel)
                         .foregroundStyle(WorkspaceTheme.online)
                         .frame(maxWidth: 96)
                 }
                 if !session.renderer.isEmpty, width >= 310 {
-                    Label(session.renderer, systemImage: "cpu")
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        TerminalStatusIcon(icon: .symbol("cpu"))
+                        Text(verbatim: session.renderer)
+                    }
                         .foregroundStyle(WorkspaceTheme.secondary)
                 }
                 if session.isUploadingAttachment {
-                    ProgressView().controlSize(.mini)
+                    loadingIndicator
                 }
             }
             .lineLimit(1)
@@ -173,17 +177,23 @@ struct NativeTerminalStatusBar: View {
         .help(summary)
     }
 
+    private var loadingIndicator: some View {
+        StatusIconSlot {
+            ProgressView().controlSize(.mini)
+        }
+    }
+
     @ViewBuilder
     private func activityIndicator(_ activity: NativeStatusSnapshot.Activity) -> some View {
         switch activity.state {
         case .working:
-            ProgressView().controlSize(.mini).accessibilityHidden(true)
+            loadingIndicator
         case .blocked:
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            TerminalStatusIcon(icon: .symbol("exclamationmark.circle.fill")).foregroundStyle(.orange)
         case .done:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(WorkspaceTheme.online).accessibilityHidden(true)
+            TerminalStatusIcon(icon: .symbol("checkmark.circle.fill")).foregroundStyle(WorkspaceTheme.online)
         case .error:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+            TerminalStatusIcon(icon: .symbol("xmark.circle.fill")).foregroundStyle(.red)
         case nil:
             EmptyView()
         }
@@ -209,8 +219,12 @@ struct NativeTerminalStatusBar: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: title).font(.headline)
                     if let process = tab.processName, process != title {
-                        Label(process, systemImage: tab.processSymbol)
-                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            TerminalStatusIcon(icon: TerminalProcessIcon(processName: process))
+                            Text(verbatim: process)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
                     if let description = tab.activity?.description {
                         Text(verbatim: description).foregroundStyle(.secondary)
@@ -225,13 +239,122 @@ struct NativeTerminalStatusBar: View {
 
 }
 
-private extension NativeStatusSnapshot.Tab {
-    var processSymbol: String {
-        switch processName?.lowercased() {
-        case "codex", "claude", "opencode", "gemini": "sparkles"
-        case "nvim", "vim", "vi", "hx", "helix": "pencil.line"
-        case "ssh", "mosh", "mosh-client": "network"
-        default: "terminal"
+enum TerminalProcessIcon: Equatable {
+    case symbol(String)
+    case glyph(String)
+
+    init(processName: String?) {
+        let name = processName?.lowercased() ?? ""
+        let versionedRuntime = name.wholeMatch(of: #/(pythonw?|pypy|ruby|jruby|lua|php)[0-9]+(?:\.[0-9]+)*/#)
+
+        self = switch versionedRuntime.map({ String($0.1) }) ?? name {
+        case "codex", "codex-code-mode": .symbol("sparkles")
+        case "agy", "antigravity": .symbol("arrow.up.right.circle")
+        case "claude": .symbol("asterisk")
+        case "gemini": .symbol("sparkle")
+        case "opencode": .symbol("chevron.left.forwardslash.chevron.right")
+        case "copilot", "github-copilot": .glyph("\u{f4b8}")
+        case "aider", "amp", "cursor-agent", "qwen", "qwen-code": .symbol("wand.and.stars")
+
+        // Glyphs from the bundled ErhuX Terminal Nerd Font.
+        case "python", "pythonw", "pypy", "ipython", "bpython", "uv", "uvx": .glyph("\u{f0320}")
+        case "ruby", "jruby", "irb", "pry", "bundle", "bundler", "rake": .glyph("\u{f219}")
+        case "node", "nodejs", "corepack": .glyph("\u{f0399}")
+        case "npm", "npx": .glyph("\u{e71e}")
+        case "pnpm": .glyph("\u{e865}")
+        case "yarn": .glyph("\u{e8ec}")
+        case "bun", "bunx": .glyph("\u{e76f}")
+        case "deno": .glyph("\u{e7c0}")
+        case "rustc", "rustup", "cargo": .glyph("\u{e7a8}")
+        case "go", "gofmt", "gopls": .glyph("\u{e724}")
+        case "swift", "swiftc", "swift-frontend": .glyph("\u{e755}")
+        case "java", "javac", "jshell", "mvn", "gradle": .glyph("\u{e738}")
+        case "lua", "luajit": .glyph("\u{e826}")
+        case "php", "composer": .glyph("\u{e73d}")
+        case "elixir", "iex", "mix": .glyph("\u{e7cd}")
+        case "dotnet": .glyph("\u{e7c6}")
+        case "zig": .glyph("\u{e8ef}")
+
+        case "nvim", "neovim": .glyph("\u{e83a}")
+        case "vim", "vi", "vim.basic", "vim.tiny", "view": .glyph("\u{e7c5}")
+        case "emacs", "emacsclient": .glyph("\u{e7cf}")
+        case "code", "code-insiders": .glyph("\u{e8da}")
+        case "hx", "helix", "nano", "micro": .symbol("pencil.line")
+        case "git", "git-lfs", "lazygit": .glyph("\u{e702}")
+        case "gh": .glyph("\u{e709}")
+        case "docker", "docker-compose": .glyph("\u{e7b0}")
+        case "podman": .glyph("\u{e866}")
+        case "kubectl", "k9s": .glyph("\u{e81d}")
+        case "helm": .glyph("\u{e7fb}")
+        case "psql", "pgcli": .glyph("\u{e76e}")
+        case "mysql", "mycli": .glyph("\u{e704}")
+        case "redis-cli": .glyph("\u{e76d}")
+        case "sqlite3": .symbol("externaldrive")
+        case "ssh", "scp", "sftp", "mosh", "mosh-client": .symbol("network")
+        case "top", "htop", "btop", "nvtop": .symbol("chart.bar.xaxis")
+        case "curl", "wget", "http", "https": .symbol("globe")
+        case "less", "more", "bat", "man": .symbol("doc.text.magnifyingglass")
+        default: .symbol("terminal")
+        }
+    }
+}
+
+private struct TerminalStatusIcon: View {
+    let icon: TerminalProcessIcon
+    @ScaledMetric(relativeTo: .caption) private var glyphSize: CGFloat = 15
+
+    var body: some View {
+        StatusIconSlot {
+            switch icon {
+            case .symbol(let name):
+                Image(systemName: name).font(.caption)
+            case .glyph(let value):
+                let font = WorkspaceTheme.terminalIconFont(size: glyphSize)
+                let line = CTLineCreateWithAttributedString(NSAttributedString(
+                    string: value, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]
+                ))
+                // Position the visible glyph independently of the font's line spacing.
+                let glyphCenter = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
+                let text: Text = Text(verbatim: value).font(Font(font))
+                text.alignmentGuide(.statusIconCenter) { $0[.firstTextBaseline] - glyphCenter }
+            }
+        }
+        .fontWeight(.regular)
+    }
+}
+
+private struct StatusIconSlot<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ScaledMetric(relativeTo: .caption) private var iconSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .caption) private var capHeight = WorkspaceTheme.captionCapHeight
+
+    var body: some View {
+        Color.clear
+            .frame(width: iconSize, height: iconSize)
+            .overlay(alignment: Alignment(horizontal: .center, vertical: .statusIconCenter), content: content)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + capHeight / 2 }
+            .accessibilityHidden(true)
+    }
+}
+
+private extension VerticalAlignment {
+    enum StatusIconCenter: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[VerticalAlignment.center]
+        }
+    }
+
+    static let statusIconCenter = VerticalAlignment(StatusIconCenter.self)
+}
+
+private struct StatusGlassGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 26, iOS 26, *) {
+            GlassEffectContainer(spacing: 2, content: content)
+        } else {
+            content()
         }
     }
 }
