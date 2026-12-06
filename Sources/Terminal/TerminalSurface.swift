@@ -13,6 +13,8 @@ final class MetalTerminalView: TerminalView {
 
     #if os(macOS)
     var onPasteAttachment: ((NSPasteboard) -> Bool)?
+    var onTabShortcut: ((TerminalTabShortcut) -> Bool)?
+    private var tabShortcutMonitor: Any?
     private lazy var spcInputSource = SPCInputSource(terminal: self)
     private var preedit: TerminalPreeditView?
     private(set) var suppressUncommittedInput = false
@@ -121,7 +123,19 @@ final class MetalTerminalView: TerminalView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let tabShortcutMonitor {
+            NSEvent.removeMonitor(tabShortcutMonitor)
+            self.tabShortcutMonitor = nil
+        }
         if let window {
+            tabShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      window.isKeyWindow, window.firstResponder === self, window.attachedSheet == nil,
+                      let shortcut = TerminalTabShortcut(event: event), onTabShortcut?(shortcut) == true else {
+                    return event
+                }
+                return nil
+            }
             window.tabbingMode = .disallowed
             if #available(macOS 26, *) {
                 window.isOpaque = false

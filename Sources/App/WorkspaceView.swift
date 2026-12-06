@@ -36,6 +36,13 @@ struct WorkspaceView: View {
 
     private var server: SavedServer { catalog.server(serverID) ?? catalog.preferred }
 
+    #if os(macOS)
+    private var terminalTabs: TerminalTabContext? {
+        guard sheet == nil, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
+        return TerminalTabContext(session: session, snapshot: snapshot)
+    }
+    #endif
+
     var body: some View {
         #if os(macOS)
         if #available(macOS 26, *) {
@@ -113,6 +120,7 @@ struct WorkspaceView: View {
             Text(session.tabSelectionError ?? "")
         }
         #if os(macOS)
+        .focusedSceneValue(\.terminalTabs, terminalTabs)
         .alert("无法粘贴附件", isPresented: Binding(
             get: { session.attachmentPasteError != nil },
             set: { if !$0 { session.attachmentPasteError = nil } }

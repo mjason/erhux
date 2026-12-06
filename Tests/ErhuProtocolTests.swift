@@ -120,4 +120,18 @@ final class ErhuProtocolTests: XCTestCase {
         }
         XCTAssertEqual(TerminalProcessIcon(processName: nil), .symbol("terminal"))
     }
+
+    #if os(macOS)
+    func testTabShortcutsUseDisplayOrderAndWrapRelativeToTheActiveTab() throws {
+        let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"8","title":"First"},{"id":"3","title":"Second"},{"id":"20","title":"Last"}]}"#.utf8)
+        var assembler = NativeStatusSnapshot.Assembler()
+        let snapshot = try XCTUnwrap(assembler.append(payload))
+
+        XCTAssertEqual(TerminalTabShortcut.number(1).tabID(in: snapshot), 8)
+        XCTAssertEqual(TerminalTabShortcut.number(2).tabID(in: snapshot), 3)
+        XCTAssertNil(TerminalTabShortcut.number(4).tabID(in: snapshot))
+        XCTAssertEqual(TerminalTabShortcut.next.tabID(in: snapshot), 3)
+        XCTAssertEqual(TerminalTabShortcut.previous.tabID(in: snapshot), 20)
+    }
+    #endif
 }

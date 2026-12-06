@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(macOS)
+import AppKit
 import Sparkle
 #endif
 
@@ -38,6 +39,7 @@ struct ErhuXApp: App {
                 CheckForUpdatesButton(updater: updaterController.updater)
             }
             ServerCommands(catalog: catalog)
+            TerminalTabCommands()
         }
         #else
         WindowGroup("ErhuX") {
@@ -87,6 +89,85 @@ private struct ServerCommands: Commands {
                 }
             }
         }
+    }
+}
+
+struct TerminalTabContext {
+    let session: TerminalSession
+    let snapshot: NativeStatusSnapshot
+}
+
+extension FocusedValues {
+    private struct TerminalTabsKey: FocusedValueKey {
+        typealias Value = TerminalTabContext
+    }
+
+    var terminalTabs: TerminalTabContext? {
+        get { self[TerminalTabsKey.self] }
+        set { self[TerminalTabsKey.self] = newValue }
+    }
+}
+
+private struct TerminalTabCommands: Commands {
+    @FocusedValue(\.terminalTabs) private var tabs
+
+    var body: some Commands {
+        let context = tabs
+        CommandMenu("终端标签") {
+            tabButton("上一个标签", target: .previous, context: context)
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            tabButton("下一个标签", target: .next, context: context)
+                .keyboardShortcut(.tab, modifiers: .control)
+
+            Divider()
+            ForEach(1...9, id: \.self) { number in
+                tabButton("切换到标签 \(number)", target: .number(number), context: context)
+                    .keyboardShortcut(KeyEquivalent(Character(String(number))))
+            }
+        }
+    }
+
+    private func tabButton(_ title: String, target: TerminalTabShortcut, context: TerminalTabContext?) -> some View {
+        Button(title) { context?.session.selectTab(using: target) }
+            .disabled(context.flatMap { target.tabID(in: $0.snapshot) } == nil)
+    }
+}
+
+enum TerminalTabShortcut: Equatable {
+    case number(Int)
+    case previous, next
+
+    init?(event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, let key = event.charactersIgnoringModifiers, key.count == 1,
+           let number = Int(key), (1...9).contains(number) {
+            self = .number(number)
+        } else if event.charactersIgnoringModifiers == "\t" || event.charactersIgnoringModifiers == "\u{19}" {
+            switch modifiers {
+            case .control: self = .next
+            case [.control, .shift]: self = .previous
+            default: return nil
+            }
+        } else {
+            return nil
+        }
+    }
+
+    func tabID(in snapshot: NativeStatusSnapshot) -> UInt64? {
+        let tabs = snapshot.tabs
+        let index: Int
+        switch self {
+        case .number(let number):
+            guard number > 0, number <= tabs.count else { return nil }
+            index = number - 1
+        case .previous, .next:
+            guard tabs.count > 1, let current = tabs.firstIndex(where: { $0.id == snapshot.activeTabID }) else {
+                return nil
+            }
+            let offset = self == .next ? 1 : -1
+            index = (current + offset + tabs.count) % tabs.count
+        }
+        return tabs[index].id
     }
 }
 #endif

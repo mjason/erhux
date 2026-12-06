@@ -75,6 +75,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         terminal.terminalDelegate = self
         #if os(macOS)
         terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
+        terminal.onTabShortcut = { [weak self] in self?.selectTab(using: $0) ?? false }
         #endif
         terminal.onRenderer = { [weak self] name in
             DispatchQueue.main.async { self?.renderer = name }
@@ -120,6 +121,23 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         guard state == .attached, !closing, !showingScrollback else { return }
         connection?.selectTab(tabID, epoch: epoch)
     }
+
+    #if os(macOS)
+    var keyboardTabStatus: NativeStatusSnapshot? {
+        guard state == .attached, !closing, !showingScrollback,
+              let nativeStatus, nativeStatus.barRow != nil else { return nil }
+        return nativeStatus
+    }
+
+    @discardableResult
+    func selectTab(using shortcut: TerminalTabShortcut) -> Bool {
+        guard let snapshot = keyboardTabStatus, let id = shortcut.tabID(in: snapshot) else { return false }
+        if selectingTabID == nil, id != snapshot.activeTabID {
+            selectTab(id, epoch: snapshot.version.epoch)
+        }
+        return true
+    }
+    #endif
 
     func nativeStatusRow(in viewport: CGSize) -> CGRect? {
         guard state == .attached, !showingScrollback, let row = nativeStatus?.barRow,
