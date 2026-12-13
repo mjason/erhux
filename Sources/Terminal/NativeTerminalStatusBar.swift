@@ -71,12 +71,12 @@ struct NativeTerminalStatusBar: View {
     }
 
     private func tabButton(_ tab: NativeStatusSnapshot.Tab, index: Int, height: CGFloat, maxWidth: CGFloat) -> some View {
-        let title = tab.displayTitle(at: index)
+        let title = snapshot.tabTitle(at: index)
         let selected = snapshot.activeTabID == tab.id
         let selecting = session.selectingTabID == tab.id
         let activity = tab.activity
         let subtitle = tab.processName == title ? nil : tab.processName
-        let description = [subtitle, activity?.description].compactMap { $0 }.joined(separator: " · ")
+        let description = [subtitle, tab.cwd, activity?.description].compactMap { $0 }.joined(separator: " · ")
         return Button {
             session.selectTab(tab.id, epoch: snapshot.version.epoch)
         } label: {
@@ -87,6 +87,7 @@ struct NativeTerminalStatusBar: View {
                 TerminalStatusIcon(icon: TerminalProcessIcon(processName: tab.processName))
                     .foregroundStyle(WorkspaceTheme.secondary)
                 Text(verbatim: title)
+                    .truncationMode(.middle)
                 if selecting {
                     loadingIndicator
                 } else if let activity {
@@ -110,12 +111,17 @@ struct NativeTerminalStatusBar: View {
         .help(description.isEmpty ? title : "\(title) · \(description)")
         .contextMenu {
             Button("标签详情", systemImage: "info.circle") { details = .tab(tab.id) }
+            if let path = tab.cwd {
+                Button("复制完整路径", systemImage: "doc.on.doc") {
+                    TerminalSession.copyText(path)
+                }
+            }
         }
     }
 
     private func spcButton(height: CGFloat) -> some View {
         Button {
-            session.sendKey([4])
+            session.openSPC()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: "Ctrl-D").monospaced()
@@ -215,7 +221,7 @@ struct NativeTerminalStatusBar: View {
         case .tab(let id):
             if let index = snapshot.tabs.firstIndex(where: { $0.id == id }) {
                 let tab = snapshot.tabs[index]
-                let title = tab.displayTitle(at: index)
+                let title = snapshot.tabTitle(at: index)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: title).font(.headline)
                     if let process = tab.processName, process != title {
@@ -225,6 +231,9 @@ struct NativeTerminalStatusBar: View {
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    }
+                    if let path = tab.cwd {
+                        DirectoryDetails(path: path)
                     }
                     if let description = tab.activity?.description {
                         Text(verbatim: description).foregroundStyle(.secondary)

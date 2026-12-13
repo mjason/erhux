@@ -60,6 +60,11 @@ struct WorkspaceView: View {
         #endif
     }
 
+    private var workspaceTitle: String {
+        let name = session.nativeStatus?.session ?? session.name
+        return name.isEmpty || name == "main" ? server.displayName : "\(server.displayName) · \(name)"
+    }
+
     private var terminalContent: some View {
         ZStack {
             WorkspaceTheme.windowBackground.ignoresSafeArea()
@@ -76,8 +81,13 @@ struct WorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             #endif
         }
-        .navigationTitle(session.name == "main" ? server.displayName : "\(server.displayName) · \(session.name)")
+        .navigationTitle(workspaceTitle)
         .toolbar {
+            if session.state == .attached, let path = session.nativeStatus?.activeDirectory {
+                ToolbarItem(placement: .principal) {
+                    DirectoryTitle(workspace: workspaceTitle, path: path)
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if session.state == .attached {
                     Button {
@@ -223,7 +233,9 @@ struct WorkspaceView: View {
             Section("会话") {
                 Button("会话列表…", systemImage: "list.bullet.rectangle") { refreshSessions() }
                 if !session.clientName.isEmpty {
-                    Button("复制客户端名称", systemImage: "doc.on.doc") { copyClientName() }
+                    Button("复制客户端名称", systemImage: "doc.on.doc") {
+                        TerminalSession.copyText(session.clientName)
+                    }
                 }
                 if session.state == .attached {
                     Button("分离会话", systemImage: "rectangle.portrait.and.arrow.right") { session.disconnect() }
@@ -238,7 +250,11 @@ struct WorkspaceView: View {
             #endif
         } label: {
             Label("服务器", systemImage: "server.rack")
+                #if os(iOS)
+                .labelStyle(.iconOnly)
+                #else
                 .labelStyle(.titleAndIcon)
+                #endif
         }
         .help("服务器与会话")
         .accessibilityIdentifier("server-menu")
@@ -444,18 +460,78 @@ struct WorkspaceView: View {
         sheet = .operation(operation)
     }
 
-    private func copyClientName() {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(session.clientName, forType: .string)
-        #else
-        UIPasteboard.general.string = session.clientName
-        #endif
-    }
-
     private func cancelDiscovery() {
         discoveryID = UUID()
         discovery?.disconnect()
         discovery = nil
+    }
+}
+
+private struct DirectoryTitle: View {
+    let workspace: String
+    let path: String
+    @State private var showingPath = false
+
+    var body: some View {
+        Button {
+            showingPath = true
+        } label: {
+            #if os(macOS)
+            HStack(spacing: 5) {
+                Image(systemName: "folder")
+                Text(verbatim: path)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 9)
+            .frame(maxWidth: 420)
+            #else
+            VStack(spacing: 1) {
+                Text(verbatim: workspace)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(verbatim: (path as NSString).lastPathComponent)
+                    .font(.subheadline.weight(.semibold))
+                    .truncationMode(.middle)
+            }
+            #endif
+        }
+        .buttonStyle(.plain)
+        .lineLimit(1)
+        .help(path)
+        .accessibilityLabel("当前目录，\(path)")
+        .popover(isPresented: $showingPath) {
+            DirectoryDetails(path: path)
+                .padding(14)
+                .frame(idealWidth: 300, maxWidth: 340, alignment: .leading)
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+struct DirectoryDetails: View {
+    let path: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .vertical) {
+                pathText
+                ScrollView { pathText }
+            }
+            .frame(maxHeight: 160, alignment: .topLeading)
+            Button("复制完整路径", systemImage: "doc.on.doc") {
+                TerminalSession.copyText(path)
+                dismiss()
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private var pathText: some View {
+        Text(verbatim: path)
+            .font(.callout.monospaced())
+            .lineLimit(nil)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

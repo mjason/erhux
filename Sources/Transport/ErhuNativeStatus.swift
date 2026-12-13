@@ -21,9 +21,10 @@ struct NativeStatusSnapshot: Equatable, Sendable {
         let id: UInt64
         let title: String
         let processName: String?
+        let cwd: String?
         let activity: Activity?
 
-        private enum CodingKeys: String, CodingKey { case id, title, processName, activity }
+        private enum CodingKeys: String, CodingKey { case id, title, processName, cwd, activity }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -31,13 +32,20 @@ struct NativeStatusSnapshot: Equatable, Sendable {
             title = try fields.decode(String.self, forKey: .title)
             processName = try fields.decodeIfPresent(String.self, forKey: .processName)
                 .flatMap { NativeStatusSnapshot.displayText($0, limit: 64) }
+            cwd = try fields.decodeIfPresent(String.self, forKey: .cwd).flatMap { path in
+                guard path.hasPrefix("/"), path.utf8.count <= 4096 else { return nil }
+                return NativeStatusSnapshot.displayText(path, limit: 4096, trim: false)
+            }
             activity = try fields.decodeIfPresent(Activity.self, forKey: .activity)
         }
 
-        func displayTitle(at index: Int) -> String {
+        var hasDefaultTitle: Bool {
             let number = title.dropFirst("Tab #".count)
-            let hasDefaultTitle = title.isEmpty || (title.hasPrefix("Tab #") && !number.isEmpty
+            return title.isEmpty || (title.hasPrefix("Tab #") && !number.isEmpty
                 && number.utf8.allSatisfy { (48...57).contains($0) })
+        }
+
+        func displayTitle(at index: Int) -> String {
             if hasDefaultTitle, let processName, !Self.shellNames.contains(processName.lowercased()) {
                 return processName
             }
@@ -76,6 +84,27 @@ struct NativeStatusSnapshot: Equatable, Sendable {
     let activeTabID: UInt64?
     let metrics: String?
     var tabs: [Tab]
+
+    var activeDirectory: String? {
+        guard let activeTabID else { return nil }
+        return tabs.first { $0.id == activeTabID }?.cwd
+    }
+
+    func tabTitle(at index: Int) -> String {
+        let tab = tabs[index]
+        guard tab.hasDefaultTitle, let path = tab.cwd else { return tab.displayTitle(at: index) }
+        let components = path.split(separator: "/")
+        guard !components.isEmpty else { return "/" }
+        var depth = 1
+        for other in tabs where other.hasDefaultTitle {
+            guard let otherPath = other.cwd, otherPath != path else { continue }
+            let parts = otherPath.split(separator: "/")
+            while depth < components.count && components.suffix(depth) == parts.suffix(depth) {
+                depth += 1
+            }
+        }
+        return components.suffix(depth).joined(separator: "/")
+    }
 
     struct Assembler {
         private var published: Version?
@@ -137,14 +166,15 @@ struct NativeStatusSnapshot: Equatable, Sendable {
         }
     }
 
-    private static func displayText(_ text: String, limit: Int) -> String? {
+    private static func displayText(_ text: String, limit: Int, trim: Bool = true) -> String? {
         let scalars = text.unicodeScalars.lazy.filter { scalar in
             switch scalar.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator: false
             default: true
             }
         }.prefix(limit)
-        let value = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = String(String.UnicodeScalarView(scalars))
+        let value = trim ? filtered.trimmingCharacters(in: .whitespacesAndNewlines) : filtered
         return value.isEmpty ? nil : value
     }
 }

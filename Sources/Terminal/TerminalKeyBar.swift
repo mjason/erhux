@@ -25,7 +25,7 @@ struct TerminalKeyBar: View {
                 if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
                 else { _ = session.terminal.becomeFirstResponder() }
             },
-            Key("SPC", "SPC 菜单，Control D") { session.sendKey([4]) },
+            Key("SPC", "SPC 菜单，Control D") { session.openSPC() },
             Key("Esc", "Escape") { session.sendKey([27]) },
             Key("Tab", "Tab") { session.sendKey([9]) },
             Key("^C", "Control C") { session.sendKey([3]) }

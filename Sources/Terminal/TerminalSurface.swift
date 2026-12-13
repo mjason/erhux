@@ -13,8 +13,9 @@ final class MetalTerminalView: TerminalView {
 
     #if os(macOS)
     var onPasteAttachment: ((NSPasteboard) -> Bool)?
+    var onOpenSPC: (() -> Bool)?
     var onTabShortcut: ((TerminalTabShortcut) -> Bool)?
-    private var tabShortcutMonitor: Any?
+    private var terminalShortcutMonitor: Any?
     private lazy var spcInputSource = SPCInputSource(terminal: self)
     private var preedit: TerminalPreeditView?
     private(set) var suppressUncommittedInput = false
@@ -121,17 +122,23 @@ final class MetalTerminalView: TerminalView {
         }
     }
 
+    static func isSPCShortcut(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.control, .shift, .option, .command])
+        return modifiers == .control && (event.characters == "\u{04}" || event.charactersIgnoringModifiers?.lowercased() == "d")
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let tabShortcutMonitor {
-            NSEvent.removeMonitor(tabShortcutMonitor)
-            self.tabShortcutMonitor = nil
+        if let terminalShortcutMonitor {
+            NSEvent.removeMonitor(terminalShortcutMonitor)
+            self.terminalShortcutMonitor = nil
         }
         if let window {
-            tabShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            terminalShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window, event.window === window,
-                      window.isKeyWindow, window.firstResponder === self, window.attachedSheet == nil,
-                      let shortcut = TerminalTabShortcut(event: event), onTabShortcut?(shortcut) == true else {
+                      window.isKeyWindow, window.firstResponder === self, window.attachedSheet == nil else { return event }
+                if Self.isSPCShortcut(event), onOpenSPC?() == true { return nil }
+                guard let shortcut = TerminalTabShortcut(event: event), onTabShortcut?(shortcut) == true else {
                     return event
                 }
                 return nil

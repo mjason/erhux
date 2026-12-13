@@ -75,6 +75,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         terminal.terminalDelegate = self
         #if os(macOS)
         terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
+        terminal.onOpenSPC = { [weak self] in self?.openSPC() ?? false }
         terminal.onTabShortcut = { [weak self] in self?.selectTab(using: $0) ?? false }
         #endif
         terminal.onRenderer = { [weak self] name in
@@ -119,6 +120,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func selectTab(_ tabID: UInt64, epoch: UInt64) {
         guard state == .attached, !closing, !showingScrollback else { return }
+        #if os(macOS)
+        terminal.window?.makeFirstResponder(terminal)
+        #endif
         connection?.selectTab(tabID, epoch: epoch)
     }
 
@@ -343,6 +347,16 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection?.takeOver(grid)
     }
 
+    @discardableResult
+    func openSPC() -> Bool {
+        guard state == .attached, !closing, connection != nil else { return false }
+        #if os(macOS)
+        terminal.window?.makeFirstResponder(terminal)
+        #endif
+        sendKey([4])
+        return true
+    }
+
     func sendKey(_ bytes: [UInt8]) { connection?.sendInput(Data(bytes)) }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
@@ -379,6 +393,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func clipboardCopy(source: TerminalView, content: Data) {
         guard state == .attached, !closing, let text = String(data: content, encoding: .utf8) else { return }
+        Self.copyText(text)
+    }
+
+    static func copyText(_ text: String) {
         #if os(macOS)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()

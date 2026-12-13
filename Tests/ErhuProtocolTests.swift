@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 @testable import ErhuX
 
 final class ErhuProtocolTests: XCTestCase {
@@ -104,6 +107,36 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(idle.tabs[1].displayTitle(at: 1), "编辑")
     }
 
+    func testTabDirectoriesDisambiguateProjectsAndPreserveNamedTabs() throws {
+        let payload = Data(#"""
+        {"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[
+          {"id":"1","title":"Tab #1","processName":"agy","cwd":"/home/mj/a/api"},
+          {"id":"2","title":"","processName":"agy","cwd":"/home/mj/b/api"},
+          {"id":"3","title":"自定义","cwd":"/home/mj/erhu"},
+          {"id":"4","title":"","processName":"codex"},
+          {"id":"5","title":"","cwd":"/home/mj/项目"},
+          {"id":"6","title":"","cwd":"/"}
+        ]}
+        """#.utf8)
+        var assembler = NativeStatusSnapshot.Assembler()
+        let snapshot = try XCTUnwrap(assembler.append(payload))
+        XCTAssertEqual(snapshot.tabs.indices.map(snapshot.tabTitle(at:)),
+                       ["a/api", "b/api", "自定义", "codex", "项目", "/"])
+        XCTAssertEqual(snapshot.tabs[2].cwd, "/home/mj/erhu")
+        XCTAssertEqual(snapshot.activeDirectory, "/home/mj/a/api")
+
+        let switched = Data(#"""
+        {"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"3","tabs":[
+          {"id":"1","title":"Tab #1","cwd":"/home/mj/a/api"},
+          {"id":"3","title":"自定义","cwd":"/home/mj/项目 A "}
+        ]}
+        """#.utf8)
+        XCTAssertEqual(try assembler.append(switched)?.activeDirectory, "/home/mj/项目 A ")
+        let legacy = Data(#"{"epoch":"2","revision":"1","part":0,"parts":1,"session":"other","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #1"}]}"#.utf8)
+        let other = try XCTUnwrap(assembler.append(legacy))
+        XCTAssertNil(other.activeDirectory)
+    }
+
     func testTerminalProcessIconsMatchAliasesAndVersionedExecutables() {
         let groups: [(TerminalProcessIcon, [String])] = [
             (.symbol("arrow.up.right.circle"), ["agy", "Antigravity"]),
@@ -122,6 +155,20 @@ final class ErhuProtocolTests: XCTestCase {
     }
 
     #if os(macOS)
+    @MainActor
+    func testSPCRecognizesControlDWithoutStealingOtherShortcuts() throws {
+        func key(_ modifiers: NSEvent.ModifierFlags, _ characters: String, _ plain: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                          timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                                          charactersIgnoringModifiers: plain, isARepeat: false, keyCode: 2))
+        }
+        XCTAssertTrue(MetalTerminalView.isSPCShortcut(try key(.control, "\u{04}", "d")))
+        XCTAssertTrue(MetalTerminalView.isSPCShortcut(try key(.control, "d", "d")))
+        XCTAssertFalse(MetalTerminalView.isSPCShortcut(try key(.command, "d", "d")))
+        XCTAssertFalse(MetalTerminalView.isSPCShortcut(try key([.shift, .control], "\u{04}", "D")))
+        XCTAssertFalse(MetalTerminalView.isSPCShortcut(try key(.control, "\t", "\t")))
+    }
+
     func testTabShortcutsUseDisplayOrderAndWrapRelativeToTheActiveTab() throws {
         let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"8","title":"First"},{"id":"3","title":"Second"},{"id":"20","title":"Last"}]}"#.utf8)
         var assembler = NativeStatusSnapshot.Assembler()
