@@ -140,15 +140,18 @@ struct WorkspaceView: View {
         }
         #if os(macOS)
         .focusedSceneValue(\.terminalTabs, terminalTabs)
+        #endif
         .alert("无法粘贴附件", isPresented: Binding(
             get: { session.attachmentPasteError != nil },
             set: { if !$0 { session.attachmentPasteError = nil } }
         )) {
-            Button("好", role: .cancel) { session.attachmentPasteError = nil }
+            if session.canRetryPaste {
+                Button("重试") { session.retryPaste() }
+            }
+            Button("关闭", role: .cancel) { session.cancelAttachmentPaste() }
         } message: {
             Text(session.attachmentPasteError ?? "")
         }
-        #endif
         .foregroundStyle(WorkspaceTheme.text)
         .preferredColorScheme(.dark)
         .sheet(item: $sheet, onDismiss: {

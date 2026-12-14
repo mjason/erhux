@@ -53,20 +53,33 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private var grid = TerminalGrid(columns: 80, rows: 24)
     private var closing = false
     private var detachLifetime: TerminalSession?
-    #if os(macOS)
     var attachmentPasteError: String?
-    private(set) var attachmentPasteTask: Task<Void, Never>?
-    #endif
+    private var attachmentPasteTask: Task<Void, Never>?
+    private var failedUploads: [ClipboardUpload] = []
 
     var statusLabel: String { takeoverNotice ?? state.label }
+    var isUploadingAttachment: Bool { attachmentPasteTask != nil }
+    var canRetryPaste: Bool { !failedUploads.isEmpty }
 
-    var isUploadingAttachment: Bool {
-        #if os(macOS)
-        attachmentPasteTask != nil
-        #else
-        false
-        #endif
+    #if os(iOS)
+    private(set) var selectingText = false
+
+    func copyOrSelect() {
+        if terminal.getSelection()?.isEmpty == false {
+            terminal.copy(nil)
+        } else {
+            selectingText = true
+            terminal.allowMouseReporting = false
+        }
     }
+
+    func endSelection() {
+        guard selectingText else { return }
+        terminal.clearSelection()
+        terminal.allowMouseReporting = true
+        selectingText = false
+    }
+    #endif
 
     init(name: String) {
         self.name = name
@@ -77,6 +90,11 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
         terminal.onOpenSPC = { [weak self] in self?.openSPC() ?? false }
         terminal.onTabShortcut = { [weak self] in self?.selectTab(using: $0) ?? false }
+        #else
+        terminal.onPasteImage = { [weak self] image in
+            self?.pasteAttachments { [try await ClipboardUpload.image(image)] }
+        }
+        terminal.onCopy = { [weak self] in self?.endSelection() }
         #endif
         terminal.onRenderer = { [weak self] name in
             DispatchQueue.main.async { self?.renderer = name }
@@ -84,8 +102,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func connect(profile: ServerProfile, token: Data) {
-        #if os(macOS)
         cancelAttachmentPaste()
+        #if os(macOS)
         terminal.resetSPCInputSource()
         let inputMethod = profile.usesSPCInputMethod
         #else
@@ -123,6 +141,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         #if os(macOS)
         terminal.window?.makeFirstResponder(terminal)
         #endif
+        if nativeStatus?.activeTabID != tabID { cancelAttachmentPaste() }
         connection?.selectTab(tabID, epoch: epoch)
     }
 
@@ -157,8 +176,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func disconnect() {
-        #if os(macOS)
         cancelAttachmentPaste()
+        #if os(macOS)
         terminal.resetSPCInputSource()
         #endif
         guard let connection else { return }
@@ -188,7 +207,12 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             if state == .attached, !closing { terminal.handleSPCInputSource(event) }
             #endif
         case .nativeStatus(let snapshot):
-            if state == .attached, !closing { nativeStatus = snapshot }
+            guard state == .attached, !closing else { return }
+            if snapshot?.version.epoch != nativeStatus?.version.epoch ||
+                snapshot?.activeTabID != nativeStatus?.activeTabID {
+                cancelAttachmentPaste()
+            }
+            nativeStatus = snapshot
         case .selectingTab(let tabID):
             selectingTabID = tabID
         case .tabSelectionFailed(let message):
@@ -249,8 +273,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     private func finish() {
-        #if os(macOS)
         cancelAttachmentPaste()
+        #if os(macOS)
         terminal.resetSPCInputSource()
         #endif
         takingOver = false
@@ -269,32 +293,23 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         tabSelectionError = nil
     }
 
-    #if os(macOS)
-    private func cancelAttachmentPaste() {
+    func cancelAttachmentPaste() {
+        #if os(iOS)
+        endSelection()
+        #endif
+        failedUploads.removeAll()
         attachmentPasteTask?.cancel()
         attachmentPasteTask = nil
         attachmentPasteError = nil
     }
 
+    #if os(macOS)
     private func pasteAttachments(from pasteboard: NSPasteboard) -> Bool {
         let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             as? [URL] ?? []
         let imageType = pasteboard.availableType(from: [.string, .png, .tiff])
         let hasImage = imageType == .png || imageType == .tiff
         guard !fileURLs.isEmpty || hasImage else { return false }
-
-        guard let connection, state == .attached, !closing else {
-            attachmentPasteError = "请先连接 Erhu 会话。"
-            return true
-        }
-        guard #available(macOS 26, *) else {
-            attachmentPasteError = "粘贴附件需要 macOS 26 或更新版本。"
-            return true
-        }
-        guard attachmentPasteTask == nil else {
-            NSSound.beep()
-            return true
-        }
 
         let uploads: [ClipboardUpload]
         if !fileURLs.isEmpty {
@@ -309,28 +324,57 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             uploads = [.screenshot(png)]
         }
 
+        pasteAttachments { uploads }
+        return true
+    }
+    #endif
+
+    func retryPaste() {
+        let uploads = failedUploads
+        guard !uploads.isEmpty else { return }
+        pasteAttachments { uploads }
+    }
+
+    func pasteAttachments(_ load: @escaping @MainActor () async throws -> [ClipboardUpload]) {
+        guard let connection, state == .attached, !closing else {
+            attachmentPasteError = "请先连接 Erhu 会话。"
+            return
+        }
+        guard selectingTabID == nil, attachmentPasteTask == nil else {
+            #if os(macOS)
+            NSSound.beep()
+            #endif
+            return
+        }
+        failedUploads.removeAll()
+        guard #available(macOS 26, iOS 26, *) else {
+            attachmentPasteError = "粘贴附件需要 macOS 26 或 iOS 26 及更新版本。"
+            return
+        }
         attachmentPasteTask = Task { [weak self] in
+            var uploads: [ClipboardUpload] = []
             do {
+                uploads = try await load()
                 var pastes: [String] = []
                 for upload in uploads {
+                    try Task.checkCancellation()
                     let path = try await connection.uploadClipboard(upload)
                     try Task.checkCancellation()
                     // Codex parses a shell-quoted image path and leaves other files as text.
                     let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
                     pastes.append("'\(escaped)' ")
                 }
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 self.attachmentPasteTask = nil
                 for text in pastes { self.terminal.pasteText(text) }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.attachmentPasteTask = nil
+                self.failedUploads = uploads
                 self.attachmentPasteError = error.localizedDescription
             }
         }
-        return true
     }
-    #endif
 
     func takeOverDisplay() {
         guard state == .attached, !takingOver else { return }

@@ -157,6 +157,23 @@ final class MetalTerminalView: TerminalView {
         }
     }
     #else
+    var onPasteImage: ((UIImage) -> Void)?
+    var onCopy: (() -> Void)?
+
+    override func paste(_ sender: Any?) {
+        if UIPasteboard.general.hasImages, let image = UIPasteboard.general.image, let onPasteImage {
+            onPasteImage(image)
+        } else {
+            super.paste(sender)
+        }
+    }
+
+    override func copy(_ sender: Any?) {
+        guard getSelection()?.isEmpty == false else { return }
+        super.copy(sender)
+        onCopy?()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { activateMetal() }

@@ -1,64 +1,47 @@
+#if os(iOS)
+import PhotosUI
 import SwiftUI
 
-#if os(iOS)
 struct TerminalKeyBar: View {
     let session: TerminalSession
     @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
-
-    private struct Key: Identifiable {
-        let id: String
-        let accessibility: String
-        let systemImage: String?
-        let action: () -> Void
-
-        init(_ label: String, _ accessibility: String, systemImage: String? = nil, action: @escaping () -> Void) {
-            id = label
-            self.accessibility = accessibility
-            self.systemImage = systemImage
-            self.action = action
-        }
-    }
-
-    private var commands: [Key] {
-        [
-            Key("键盘", "显示或隐藏键盘", systemImage: "keyboard") {
-                if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
-                else { _ = session.terminal.becomeFirstResponder() }
-            },
-            Key("SPC", "SPC 菜单，Control D") { session.openSPC() },
-            Key("Esc", "Escape") { session.sendKey([27]) },
-            Key("Tab", "Tab") { session.sendKey([9]) },
-            Key("^C", "Control C") { session.sendKey([3]) }
-        ]
-    }
-
-    private var arrows: [Key] {
-        [
-            Key("←", "左方向键", systemImage: "arrow.left", action: session.terminal.sendKeyLeft),
-            Key("↑", "上方向键", systemImage: "arrow.up", action: session.terminal.sendKeyUp),
-            Key("↓", "下方向键", systemImage: "arrow.down", action: session.terminal.sendKeyDown),
-            Key("→", "右方向键", systemImage: "arrow.right", action: session.terminal.sendKeyRight)
-        ]
-    }
+    @State private var showingPhotos = false
+    @State private var showingFiles = false
+    @State private var photo: PhotosPickerItem?
 
     var body: some View {
-        let commands = self.commands
-        let arrows = self.arrows
-        ViewThatFits(in: .horizontal) {
-            row(commands + arrows)
-            VStack(spacing: 1) {
-                row(commands)
-                row(arrows)
+        Group {
+            if session.selectingText {
+                selectionBar
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        clipboard
+                        commands
+                        arrows
+                    }
+                    VStack(spacing: 1) {
+                        HStack(spacing: 0) {
+                            clipboard
+                            commands
+                        }
+                        HStack(spacing: 0) { arrows }
+                    }
+                    VStack(spacing: 1) {
+                        HStack(spacing: 0) { clipboard }
+                        HStack(spacing: 0) { commands }
+                        HStack(spacing: 0) { arrows }
+                    }
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 0) {
+                            clipboard
+                            commands
+                            arrows
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
             }
-            VStack(spacing: 1) {
-                row(Array(commands.prefix(3)))
-                row(Array(commands.dropFirst(3)))
-                row(arrows)
-            }
-            ScrollView(.horizontal) {
-                row(commands + arrows)
-            }
-            .scrollIndicators(.hidden)
         }
         .buttonStyle(.plain)
         .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
@@ -67,28 +50,96 @@ struct TerminalKeyBar: View {
         .frame(maxWidth: 720)
         .padding(.horizontal, 10)
         .accessibilityElement(children: .contain)
-    }
-
-    private func row(_ keys: [Key]) -> some View {
-        HStack(spacing: 0) {
-            ForEach(keys) { key in
-                Button(action: key.action) {
-                    Group {
-                        if let image = key.systemImage {
-                            Image(systemName: image)
-                        } else {
-                            Text(key.id)
-                        }
-                    }
-                    .fixedSize()
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 10)
-                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
-                    .contentShape(Rectangle())
+        .photosPicker(isPresented: $showingPhotos, selection: $photo, matching: .images)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            session.pasteAttachments {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data) else {
+                    throw ErhuError.server("无法读取所选图片。")
                 }
-                .accessibilityLabel(key.accessibility)
+                return [try await ClipboardUpload.image(image)]
             }
         }
+        .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url): session.pasteAttachments { [.file(url)] }
+            case .failure(let error): session.attachmentPasteError = error.localizedDescription
+            }
+        }
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 0) {
+            key("取消", action: session.endSelection)
+            Text("双击选词，拖动调整").font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            key("全选") { session.terminal.selectAll(nil) }
+            key("复制", action: session.copyOrSelect)
+        }
+    }
+
+    @ViewBuilder private var clipboard: some View {
+        key("显示或隐藏键盘", icon: "keyboard") {
+            if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
+            else { _ = session.terminal.becomeFirstResponder() }
+        }
+        key("选择并复制", icon: "doc.on.doc", action: session.copyOrSelect)
+        if session.isUploadingAttachment {
+            Button(action: session.cancelAttachmentPaste) {
+                ProgressView().controlSize(.small).keySlot()
+            }
+            .accessibilityLabel("正在上传，点按取消")
+        } else {
+            Menu {
+                Button("从相册选取", systemImage: "photo") { showingPhotos = true }
+                Button("选取文件", systemImage: "folder") { showingFiles = true }
+            } label: {
+                Image(systemName: "doc.on.clipboard").keySlot()
+            } primaryAction: {
+                session.terminal.paste(nil)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("粘贴")
+            .accessibilityHint("长按可从相册或文件选取附件")
+        }
+    }
+
+    @ViewBuilder private var commands: some View {
+        key("SPC", description: "SPC 菜单，Control D") { session.openSPC() }
+        key("Esc", description: "Escape") { session.sendKey([27]) }
+        key("Tab") { session.sendKey([9]) }
+        key("^C", description: "Control C") { session.sendKey([3]) }
+    }
+
+    @ViewBuilder private var arrows: some View {
+        key("左方向键", icon: "arrow.left", action: session.terminal.sendKeyLeft)
+        key("上方向键", icon: "arrow.up", action: session.terminal.sendKeyUp)
+        key("下方向键", icon: "arrow.down", action: session.terminal.sendKeyDown)
+        key("右方向键", icon: "arrow.right", action: session.terminal.sendKeyRight)
+    }
+
+    private func key(_ label: String, icon: String? = nil, description: String? = nil,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Group {
+                if let icon { Image(systemName: icon) } else { Text(label) }
+            }
+            .keySlot()
+        }
+        .accessibilityLabel(description ?? label)
+    }
+}
+
+private extension View {
+    func keySlot() -> some View {
+        fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 10)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
     }
 }
 #endif

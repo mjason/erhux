@@ -1,6 +1,8 @@
-#if os(macOS)
 import Foundation
 import Network
+#if os(iOS)
+import UIKit
+#endif
 
 enum ClipboardUpload: Sendable {
     case screenshot(Data)
@@ -27,7 +29,7 @@ enum ClipboardUpload: Sendable {
         }
     }
 
-    @available(macOS 26, *)
+    @available(macOS 26, iOS 26, *)
     func send(to stream: ErhuOperationStream) async throws {
         switch self {
         case .screenshot(let png):
@@ -60,7 +62,7 @@ enum ClipboardUpload: Sendable {
         }
     }
 
-    @available(macOS 26, *)
+    @available(macOS 26, iOS 26, *)
     func upload(to profile: ServerProfile, token: Data) async throws -> String {
         let request = try request(token: token)
         return try await withThrowingTaskGroup(of: String.self) { tasks in
@@ -93,6 +95,17 @@ enum ClipboardUpload: Sendable {
             guard let path = try await tasks.next() else { throw ErhuError.disconnected }
             return path
         }
+    }
+}
+
+#if os(iOS)
+extension ClipboardUpload {
+    nonisolated static func image(_ image: UIImage) async throws -> ClipboardUpload {
+        try Task.checkCancellation()
+        guard let data = image.pngData(), !data.isEmpty, data.count <= maxBytes else {
+            throw ErhuError.server("图片无法转换为 PNG 或超过 20 MiB。")
+        }
+        return .screenshot(data)
     }
 }
 #endif

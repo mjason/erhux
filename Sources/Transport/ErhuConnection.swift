@@ -97,12 +97,10 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
-    #if os(macOS)
-    @available(macOS 26, *)
+    @available(macOS 26, iOS 26, *)
     func uploadClipboard(_ upload: ClipboardUpload) async throws -> String {
         try await upload.upload(to: profile, token: token)
     }
-    #endif
 
     func resize(_ grid: TerminalGrid) {
         queue.async { [self] in
