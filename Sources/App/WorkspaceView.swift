@@ -84,9 +84,18 @@ struct WorkspaceView: View {
         .navigationTitle(workspaceTitle)
         .toolbar {
             if session.state == .attached, let path = session.nativeStatus?.activeDirectory {
-                ToolbarItem(placement: .principal) {
+                let title = ToolbarItem(placement: .principal) {
                     DirectoryTitle(workspace: workspaceTitle, path: path)
                 }
+                #if os(macOS)
+                if #available(macOS 26, *) {
+                    title.sharedBackgroundVisibility(.hidden)
+                } else {
+                    title
+                }
+                #else
+                title
+                #endif
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if session.state == .attached {
@@ -472,6 +481,17 @@ private struct DirectoryTitle: View {
     let path: String
     @State private var showingPath = false
 
+    #if os(macOS)
+    private var directoryLabel: Text {
+        guard let name = path.split(separator: "/").last else {
+            return Text(verbatim: path)
+        }
+        let parent = Text(verbatim: String(path[..<name.startIndex])).foregroundStyle(WorkspaceTheme.secondary)
+        let current = Text(verbatim: String(path[name.startIndex...])).fontWeight(.medium)
+        return Text("\(parent)\(current)")
+    }
+    #endif
+
     var body: some View {
         Button {
             showingPath = true
@@ -479,10 +499,14 @@ private struct DirectoryTitle: View {
             #if os(macOS)
             HStack(spacing: 5) {
                 Image(systemName: "folder")
-                Text(verbatim: path)
+                    .foregroundStyle(WorkspaceTheme.secondary)
+                directoryLabel
                     .truncationMode(.middle)
             }
-            .padding(.horizontal, 9)
+            .font(.callout.weight(.regular))
+            .padding(.horizontal, 6)
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
             .frame(maxWidth: 420)
             #else
             VStack(spacing: 1) {
