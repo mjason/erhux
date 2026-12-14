@@ -17,7 +17,11 @@ struct NativeTerminalStatusBar: View {
         GeometryReader { geometry in
             row(in: geometry.size)
         }
+        #if os(iOS)
+        .font(.subheadline)
+        #else
         .font(.caption)
+        #endif
         .popover(item: $details, arrowEdge: .bottom) { detail in
             detailView(detail)
                 .padding(14)
@@ -37,7 +41,7 @@ struct NativeTerminalStatusBar: View {
                         HStack(spacing: 5) {
                             ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
                                 tabButton(tab, index: index, height: size.height,
-                                          maxWidth: max(60, size.width * 0.55))
+                                          maxWidth: tabWidth(in: size.width))
                             }
                         }
                         .padding(.horizontal, 2)
@@ -54,6 +58,9 @@ struct NativeTerminalStatusBar: View {
             }
             StatusGlassGroup {
                 HStack(spacing: 5) {
+                    #if os(iOS)
+                    if snapshot.tabs.count > 1 { tabMenu }
+                    #else
                     if size.width >= 720, let metrics = snapshot.metrics {
                         Text(verbatim: metrics)
                             .monospacedDigit()
@@ -61,6 +68,7 @@ struct NativeTerminalStatusBar: View {
                             .accessibilityLabel("主机资源 \(metrics)")
                     }
                     if size.width >= 460 { spcButton(height: size.height) }
+                    #endif
                     connectionButton(height: size.height, width: size.width)
                 }
             }
@@ -69,6 +77,39 @@ struct NativeTerminalStatusBar: View {
             .padding(.trailing, 2)
         }
     }
+
+    private func tabWidth(in width: CGFloat) -> CGFloat {
+        #if os(iOS)
+        return min(max(144, width * 0.28), max(60, width - 110))
+        #else
+        return max(60, width * 0.55)
+        #endif
+    }
+
+    #if os(iOS)
+    private var tabMenu: some View {
+        Menu {
+            ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
+                Button {
+                    session.selectTab(tab.id, epoch: snapshot.version.epoch)
+                } label: {
+                    Text(verbatim: "\(index + 1)  \(snapshot.tabTitle(at: index))")
+                    if tab.id == snapshot.activeTabID { Image(systemName: "checkmark") }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "list.bullet")
+                Text(snapshot.tabs.count, format: .number).monospacedDigit()
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .disabled(session.selectingTabID != nil)
+        .accessibilityLabel("全部标签，共 \(snapshot.tabs.count) 个")
+    }
+    #endif
 
     private func tabButton(_ tab: NativeStatusSnapshot.Tab, index: Int, height: CGFloat, maxWidth: CGFloat) -> some View {
         let title = snapshot.tabTitle(at: index)
@@ -97,9 +138,16 @@ struct NativeTerminalStatusBar: View {
             .lineLimit(1)
             .fontWeight(selected ? .semibold : .regular)
             .padding(.horizontal, 8)
+            #if os(iOS)
+            .frame(minWidth: 44, maxWidth: maxWidth, minHeight: height - 10, maxHeight: height - 10)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(selected ? WorkspaceTheme.accent.opacity(0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+            .foregroundStyle(selected ? WorkspaceTheme.text : WorkspaceTheme.secondary)
+            #else
             .frame(minWidth: 44, maxWidth: maxWidth, minHeight: height - 4, maxHeight: height - 4)
             .fixedSize(horizontal: true, vertical: false)
             .modifier(StatusCapsule(tint: selected ? WorkspaceTheme.accent.opacity(0.28) : nil))
+            #endif
             .frame(height: height)
             .contentShape(Rectangle())
         }
@@ -146,6 +194,11 @@ struct NativeTerminalStatusBar: View {
             details = .connection
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
+                #if os(iOS)
+                Image(systemName: "link")
+                    .foregroundStyle(WorkspaceTheme.online)
+                    .frame(width: 28)
+                #else
                 if !snapshot.session.isEmpty {
                     Text(verbatim: snapshot.session)
                         .truncationMode(.middle)
@@ -168,10 +221,15 @@ struct NativeTerminalStatusBar: View {
                 if session.isUploadingAttachment {
                     loadingIndicator
                 }
+                #endif
             }
             .lineLimit(1)
             .padding(.horizontal, 8)
+            #if os(iOS)
+            .frame(height: height - 10)
+            #else
             .frame(height: height - 4)
+            #endif
             .fixedSize(horizontal: true, vertical: false)
             .modifier(StatusCapsule())
             .frame(height: height)

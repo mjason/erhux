@@ -202,12 +202,20 @@ struct WorkspaceView: View {
                         GeometryReader { geometry in
                             if let row = session.nativeStatusRow(in: geometry.size) {
                                 NativeTerminalStatusBar(snapshot: snapshot, session: session)
-                                .frame(width: row.width, height: row.height)
-                                .offset(y: row.minY)
+                                    #if os(iOS)
+                                    .frame(width: geometry.size.width, height: 44)
+                                    #else
+                                    .frame(width: row.width, height: row.height)
+                                    #endif
+                                    .offset(y: row.minY)
                             }
                         }
                     }
                 }
+                #if os(iOS)
+                // The server already reserves one terminal row. Extend it for touch controls.
+                .padding(.bottom, session.nativeStatus?.barRow == nil ? 0 : 24)
+                #endif
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .opacity(session.state == .idle ? 0 : 1)
