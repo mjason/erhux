@@ -93,7 +93,8 @@ struct WorkspaceView: View {
 
     private func openReview(_ path: String? = nil) {
         guard !reviewing, session.state == .attached, let remote = session.reviewRemote else { return }
-        if review?.remote.profile != remote.profile || (review?.editing != true && review?.initialDirectory != remote.root)
+        if review?.remote.profile != remote.profile
+            || (review?.hasDrafts != true && review?.editing != true && review?.initialDirectory != remote.root)
             || review?.remote.token != remote.token {
             review = ReviewStore(remote: remote)
         } else {

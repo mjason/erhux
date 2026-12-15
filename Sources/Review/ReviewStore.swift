@@ -87,6 +87,38 @@ enum ReviewMode: String, CaseIterable {
     case diff = "差异"
 }
 
+struct ReviewTab: Hashable {
+    let path: String
+    let port: UInt16
+
+    init(_ path: String) {
+        self.path = path
+        port = 0
+    }
+
+    init(port: UInt16) {
+        path = "localhost:\(port)"
+        self.port = port
+    }
+
+    var name: String { (path as NSString).lastPathComponent }
+
+    // Only show as much of the parent path as is needed to distinguish duplicates.
+    func qualifier(among tabs: [Self]) -> String? {
+        let others = tabs.filter { $0 != self && $0.name == name }
+        guard !others.isEmpty else { return nil }
+        if port != 0 { return "预览" }
+        let parents = path.split(separator: "/").dropLast()
+        for depth in 1...max(1, parents.count) {
+            let suffix = parents.suffix(depth)
+            if !others.contains(where: { $0.path.split(separator: "/").dropLast().suffix(depth).elementsEqual(suffix) }) {
+                return suffix.isEmpty ? "./" : suffix.joined(separator: "/")
+            }
+        }
+        return "./" + parents.joined(separator: "/")
+    }
+}
+
 @MainActor @Observable
 final class ReviewStore {
     struct Project: Decodable {
@@ -123,8 +155,25 @@ final class ReviewStore {
     var revision = UUID()
     var pending: Task<Void, Never>?
     var port: UInt16 = 0
-    var recent = [String]()
-    @ObservationIgnored var offsets = [String: CGFloat]()
+    private(set) var tabs = [ReviewTab]()
+    var currentTab: ReviewTab? { file.isEmpty ? nil : port == 0 ? ReviewTab(file) : ReviewTab(port: port) }
+    private var tabModes = [ReviewTab: ReviewMode]()
+    // Keep the exact original for conflict detection. Clean files share the bounded read cache.
+    private struct Draft {
+        let original: Data
+        let text: String
+    }
+    private var drafts = [ReviewTab: Draft]()
+    var hasDrafts: Bool { !drafts.isEmpty || (editing && draft != source) }
+    func isDirty(_ tab: ReviewTab) -> Bool {
+        tab == currentTab ? editing && draft != source : drafts[tab] != nil
+    }
+    struct Position {
+        let y: CGFloat
+        let highlight: Int?
+        let selection: NSRange?
+    }
+    @ObservationIgnored var positions = [String: [ReviewMode: Position]]()
     var cache = NSCache<NSString, NSData>()
     private var epoch = UUID()
     let initialDirectory: String
@@ -218,7 +267,7 @@ final class ReviewStore {
     }
 
     func refresh(base newBase: String? = nil, path: String? = nil, reset: Bool = false) async {
-        guard !editing else { return }
+        guard !editing, newBase == nil || !hasDrafts else { return }
         let token = UUID()
         epoch = token
         pending?.cancel()
@@ -264,7 +313,10 @@ final class ReviewStore {
             if reset || first || children[""] == nil { try await list("") }
             guard token == epoch else { return }
             if first || newBase != nil { onlyChanges = !changes.isEmpty && path == nil }
-            if newBase != nil { port = 0 }
+            if newBase != nil {
+                tabModes.removeAll()
+                positions.removeAll()
+            }
             if let path {
                 let absolute =
                     path.hasPrefix("/")
@@ -274,16 +326,16 @@ final class ReviewStore {
                 open(String(normalized.dropFirst(remote.root.count + 1)), preferDiff: false)
             } else if port != 0 && newBase == nil {
                 revision = UUID()
-            } else if !file.isEmpty && (newBase == nil || changes[file] != nil) {
+            } else if port == 0 && !file.isEmpty && (newBase == nil || changes[file] != nil) {
                 if newBase == nil && modes.contains(mode) {
                     show(mode)
                 } else {
                     open(file, preferDiff: true)
                 }
-            } else if let first = visible.first(where: { !$0.dir }) {
-                open(first.id, preferDiff: onlyChanges)
-            } else {
-                file = ""
+            } else if (first || newBase != nil), let row = visible.first(where: { !$0.dir }) {
+                open(row.id, preferDiff: onlyChanges)
+            } else if newBase != nil, port == 0, !file.isEmpty {
+                show(modes.first ?? .source)
             }
         } catch {
             guard token == epoch else { return }
@@ -305,29 +357,95 @@ final class ReviewStore {
     }
 
     func open(_ path: String, preferDiff: Bool) {
-        guard !editing else { return }
-        port = 0
-        file = path
-        recent = [path] + recent.filter { $0 != path }.prefix(11)
-        show(
-            preferDiff && modes.contains(.diff)
-                ? .diff : modes.contains(.preview) ? .preview : modes.first ?? .source)
+        guard !path.isEmpty else { return }
+        activate(ReviewTab(path), preferDiff: preferDiff)
     }
 
     func dev(_ value: UInt16) {
+        activate(ReviewTab(port: value))
+    }
+
+    func select(_ tab: ReviewTab) {
+        guard tabs.contains(tab), currentTab != tab else { return }
+        activate(tab)
+    }
+
+    private func resetDocument() {
         pending?.cancel()
+        pending = nil
         epoch = UUID()
         readFailed = false
         rendered = nil
-        port = value
-        file = "localhost:\(value)"
-        mode = .preview
+        editing = false
+        draft = ""
+        source = ""
+        diff = ReviewDiff("")
         loading = false
         bytes = Data()
+        file = ""
+        port = 0
+        mode = .source
         revision = UUID()
     }
 
+    private func activate(_ tab: ReviewTab, preferDiff: Bool? = nil) {
+        guard !saving else { return }
+        if tab == currentTab {
+            guard !editing, port == 0 else { return }
+            if preferDiff == true && modes.contains(.diff) {
+                show(.diff)
+            } else if preferDiff == false && mode == .diff {
+                show(modes.contains(.preview) ? .preview : modes.first ?? .source)
+            } else {
+                show(modes.contains(mode) ? mode : modes.first ?? .source)
+            }
+            return
+        }
+        if let current = currentTab {
+            tabModes[current] = mode
+            if isDirty(current) { drafts[current] = Draft(original: bytes, text: draft) }
+        }
+        resetDocument()
+        if !tabs.contains(tab) { tabs.append(tab) }
+        file = tab.path
+        port = tab.port
+        if port != 0 {
+            mode = .preview
+        } else if let edit = drafts.removeValue(forKey: tab) {
+            bytes = edit.original
+            source = String(decoding: bytes, as: UTF8.self)
+            draft = edit.text
+            editing = true
+        } else if preferDiff == true && modes.contains(.diff) {
+            show(.diff)
+        } else if let last = tabModes[tab], modes.contains(last), !(preferDiff == false && last == .diff) {
+            show(last)
+        } else {
+            show(modes.contains(.preview) ? .preview : modes.first ?? .source)
+        }
+    }
+
+    func close(_ targets: Set<ReviewTab>, discardingDrafts: Bool = false) {
+        guard !saving, discardingDrafts || !targets.contains(where: isDirty) else { return }
+        let active = currentTab
+        let next = active.flatMap { tab -> ReviewTab? in
+            guard let index = tabs.firstIndex(of: tab), targets.contains(tab) else { return nil }
+            return tabs[index...].first { !targets.contains($0) } ?? tabs[..<index].last { !targets.contains($0) }
+        }
+        tabs.removeAll { targets.contains($0) }
+        for tab in targets {
+            tabModes[tab] = nil
+            drafts[tab] = nil
+            if tab.port == 0 { positions[tab.path] = nil }
+        }
+        if let active, targets.contains(active) {
+            resetDocument()
+            if let next { select(next) }
+        }
+    }
+
     func show(_ value: ReviewMode) {
+        guard !editing, port == 0, !file.isEmpty else { return }
         pending?.cancel()
         epoch = UUID()
         readFailed = false
@@ -398,7 +516,10 @@ final class ReviewStore {
             guard text.utf8.count <= 2 << 20 else { throw ErhuError.server("编辑内容超过 2 MiB") }
             _ = try await remote.fetch("save", file, original: bytes, replacement: Data(text.utf8))
             editing = false
+            bytes = Data(text.utf8)
+            cache.removeAllObjects()
             source = text
+            saving = false
             await refresh()
         } catch { self.error = error.localizedDescription }
     }

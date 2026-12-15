@@ -44,9 +44,11 @@
 		37DFABB9F4622A0DED896844 /* tree-sitter-yaml.c in Sources */ = {isa = PBXBuildFile; fileRef = 42CFED6FF6F4E7D1B0C05C20 /* tree-sitter-yaml.c */; };
 		37ED1B8E8FA3112DD632269D /* ReviewLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C37332C33744ABC6883A38F /* ReviewLanguage.swift */; };
 		39EA4982EDC5DFFDC86AA001 /* SPCInputSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 661FA9351342155EA772329B /* SPCInputSource.swift */; };
+		3AF555EE4610E72FA65C3FF2 /* ReviewTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC85FD2D1F8DE5416E4FC91D /* ReviewTabs.swift */; };
 		3B87B221B0DD0AC187A00E1E /* TreeSitterRuby in Frameworks */ = {isa = PBXBuildFile; productRef = B36A9A84ABE8CA15EEAC3FCB /* TreeSitterRuby */; };
 		3EABDBE8DB61E047171F7F03 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 8DB25673D9751E88F7B46043 /* SwiftTerm */; };
 		3F8B646DE2F78A4C4C2EAC79 /* ErhuProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 038650C7F2886843FF39A4C4 /* ErhuProtocolTests.swift */; };
+		3FBA0EF6756C7C403E3ADC49 /* ReviewTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC85FD2D1F8DE5416E4FC91D /* ReviewTabs.swift */; };
 		41FCBA613A64A242E868738C /* Mermaid.script in Resources */ = {isa = PBXBuildFile; fileRef = 75606391F7D2DFD8D4EB1290 /* Mermaid.script */; };
 		42B1F397874EF88F103B3F66 /* ReviewLicenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = 80B7F1DC7E753B661A4E1BCE /* ReviewLicenses.txt */; };
 		43AA5517BF446B9ACFADE93F /* TreeSitterC in Frameworks */ = {isa = PBXBuildFile; productRef = DC05CF6459A8B381F8956296 /* TreeSitterC */; };
@@ -237,6 +239,7 @@
 		DCC258C13C274B2A756808E9 /* ErhuOperationStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuOperationStream.swift; sourceTree = "<group>"; };
 		E99277A6C0CFA85192508EF2 /* SwiftReview.scm */ = {isa = PBXFileReference; path = SwiftReview.scm; sourceTree = "<group>"; };
 		EC0CDCB6AA41C7A97367EEA0 /* TerminalKeyBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalKeyBar.swift; sourceTree = "<group>"; };
+		EC85FD2D1F8DE5416E4FC91D /* ReviewTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTabs.swift; sourceTree = "<group>"; };
 		EFAF21ED7E2A5B9108132E23 /* WorkspaceTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTheme.swift; sourceTree = "<group>"; };
 		F60F45C7DA04D69AFB57BB08 /* tree-sitter-css.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "tree-sitter-css.c"; sourceTree = "<group>"; };
 		F7D50EDB761F47D538BEB2E6 /* GrammarLicenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = GrammarLicenses.txt; sourceTree = "<group>"; };
@@ -422,6 +425,7 @@
 				19B489678810978F43662766 /* ReviewPreview.swift */,
 				393EADD70B64B03BE9AFB650 /* ReviewStore.swift */,
 				1DB70708DCEA0FE778672C56 /* ReviewSyntax.swift */,
+				EC85FD2D1F8DE5416E4FC91D /* ReviewTabs.swift */,
 				A85795BD09F06606B1F8B037 /* ReviewView.swift */,
 				FC3765AF15DC88D4E89B0477 /* Scanners */,
 			);
@@ -746,6 +750,7 @@
 				FF5A58A147583463DFCC62BB /* ReviewPreview.swift in Sources */,
 				A8109E016C1520146501A696 /* ReviewStore.swift in Sources */,
 				7BF7E196166469DFB864FD70 /* ReviewSyntax.swift in Sources */,
+				3AF555EE4610E72FA65C3FF2 /* ReviewTabs.swift in Sources */,
 				683AD3AFFABEF42B6E9B7D52 /* ReviewView.swift in Sources */,
 				0E062C72524FE29A583FB4D6 /* SPCInputSource.swift in Sources */,
 				4947B4265B1806D92DC6EA14 /* ServerCatalog.swift in Sources */,
@@ -791,6 +796,7 @@
 				264A5EDE78B1B2757EAC23A0 /* ReviewPreview.swift in Sources */,
 				955AA98BAF79CBD545C43D41 /* ReviewStore.swift in Sources */,
 				1740881DE27D2AFD5C0996F5 /* ReviewSyntax.swift in Sources */,
+				3FBA0EF6756C7C403E3ADC49 /* ReviewTabs.swift in Sources */,
 				DEF80D9130AAE1E55869F28C /* ReviewView.swift in Sources */,
 				39EA4982EDC5DFFDC86AA001 /* SPCInputSource.swift in Sources */,
 				1B5013666EE465B780C7E211 /* ServerCatalog.swift in Sources */,

@@ -97,7 +97,27 @@ struct TerminalTabContext {
     let snapshot: NativeStatusSnapshot
 }
 
+struct ReviewTabContext {
+    let tabs: [ReviewTab]
+    let current: ReviewTab?
+    let select: (ReviewTab) -> Void
+
+    func tab(for shortcut: TerminalTabShortcut) -> ReviewTab? {
+        let index = current.flatMap { tabs.firstIndex(of: $0) }
+        return shortcut.index(count: tabs.count, current: index).map { tabs[$0] }
+    }
+}
+
 extension FocusedValues {
+    private struct ReviewTabsKey: FocusedValueKey {
+        typealias Value = ReviewTabContext
+    }
+
+    var reviewTabs: ReviewTabContext? {
+        get { self[ReviewTabsKey.self] }
+        set { self[ReviewTabsKey.self] = newValue }
+    }
+
     private struct TerminalTabsKey: FocusedValueKey {
         typealias Value = TerminalTabContext
     }
@@ -110,26 +130,33 @@ extension FocusedValues {
 
 private struct TerminalTabCommands: Commands {
     @FocusedValue(\.terminalTabs) private var tabs
+    @FocusedValue(\.reviewTabs) private var files
 
     var body: some Commands {
         let context = tabs
-        CommandMenu("终端标签") {
-            tabButton("上一个标签", target: .previous, context: context)
+        let review = files
+        CommandMenu(review == nil ? "终端标签" : "文件标签") {
+            tabButton("上一个标签", target: .previous, context: context, files: review)
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
-            tabButton("下一个标签", target: .next, context: context)
+            tabButton("下一个标签", target: .next, context: context, files: review)
                 .keyboardShortcut(.tab, modifiers: .control)
 
             Divider()
             ForEach(1...9, id: \.self) { number in
-                tabButton("切换到标签 \(number)", target: .number(number), context: context)
+                tabButton("切换到标签 \(number)", target: .number(number), context: context, files: review)
                     .keyboardShortcut(KeyEquivalent(Character(String(number))))
             }
         }
     }
 
-    private func tabButton(_ title: String, target: TerminalTabShortcut, context: TerminalTabContext?) -> some View {
-        Button(title) { context?.session.selectTab(using: target) }
-            .disabled(context.flatMap { target.tabID(in: $0.snapshot) } == nil)
+    private func tabButton(
+        _ title: String, target: TerminalTabShortcut, context: TerminalTabContext?, files: ReviewTabContext?
+    ) -> some View {
+        let file = files?.tab(for: target)
+        return Button(title) {
+            if let file { files?.select(file) } else { context?.session.selectTab(using: target) }
+        }
+        .disabled(file == nil && context.flatMap { target.tabID(in: $0.snapshot) } == nil)
     }
 }
 
@@ -155,19 +182,20 @@ enum TerminalTabShortcut: Equatable {
 
     func tabID(in snapshot: NativeStatusSnapshot) -> UInt64? {
         let tabs = snapshot.tabs
-        let index: Int
+        let current = tabs.firstIndex { $0.id == snapshot.activeTabID }
+        return index(count: tabs.count, current: current).map { tabs[$0].id }
+    }
+
+    func index(count: Int, current: Int?) -> Int? {
         switch self {
         case .number(let number):
-            guard number > 0, number <= tabs.count else { return nil }
-            index = number - 1
+            guard number > 0, number <= count else { return nil }
+            return number - 1
         case .previous, .next:
-            guard tabs.count > 1, let current = tabs.firstIndex(where: { $0.id == snapshot.activeTabID }) else {
-                return nil
-            }
+            guard count > 1, let current else { return nil }
             let offset = self == .next ? 1 : -1
-            index = (current + offset + tabs.count) % tabs.count
+            return (current + offset + count) % count
         }
-        return tabs[index].id
     }
 }
 #endif

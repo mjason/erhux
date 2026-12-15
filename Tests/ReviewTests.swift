@@ -377,3 +377,145 @@ extension ReviewTests {
         }
     }
 #endif
+
+@MainActor
+final class ReviewTabTests: XCTestCase {
+    private func workspace(_ files: [String]) -> ReviewStore {
+        let store = ReviewStore(remote: ReviewRemote(profile: ServerProfile(), token: Data(), root: "/tmp"))
+        for file in files {
+            store.cache.setObject(Data(file.utf8) as NSData, forKey: ("read:" + file) as NSString)
+        }
+        return store
+    }
+
+    func testOpenSwitchAndCloseInOrder() async {
+        let files = ["a.rb", "b.py", "c.rs"]
+        let tabs = files.map(ReviewTab.init)
+        let store = workspace(files)
+        for file in files + ["b.py"] { store.open(file, preferDiff: false) }
+        await store.pending?.value
+        XCTAssertEqual(store.tabs, tabs)
+        XCTAssertEqual(store.source, "b.py")
+        store.close([tabs[1]])
+        await store.pending?.value
+        XCTAssertEqual(store.source, "c.rs")
+        store.close([tabs[2]])
+        await store.pending?.value
+        XCTAssertEqual(store.source, "a.rb")
+        store.close([tabs[0]])
+        XCTAssertTrue(store.tabs.isEmpty)
+        XCTAssertNil(store.currentTab)
+        XCTAssertTrue(store.source.isEmpty)
+        XCTAssertFalse(store.loading)
+    }
+
+    func testInterruptedLoadCannotReopenClosedTab() async {
+        let store = workspace(["one.py", "two.py"])
+        store.open("one.py", preferDiff: false)
+        let first = store.pending
+        store.open("two.py", preferDiff: false)
+        let second = store.pending
+        store.close(Set(store.tabs))
+        await first?.value
+        await second?.value
+        XCTAssertTrue(store.source.isEmpty)
+        XCTAssertNil(store.currentTab)
+        XCTAssertFalse(store.readFailed)
+    }
+
+    func testDraftsRetainOriginalsAndCannotBeSilentlyClosed() async {
+        let tabs = [ReviewTab("one.py"), ReviewTab("two.py")]
+        let store = workspace(tabs.map(\.path))
+        for tab in tabs {
+            store.open(tab.path, preferDiff: false)
+            await store.pending?.value
+            store.editing = true
+            store.draft = "edited " + tab.path
+        }
+        XCTAssertTrue(tabs.allSatisfy(store.isDirty))
+        store.cache.removeAllObjects()
+        store.select(tabs[0])
+        XCTAssertEqual(store.bytes, Data("one.py".utf8))
+        XCTAssertEqual(store.source, "one.py")
+        XCTAssertEqual(store.draft, "edited one.py")
+        XCTAssertTrue(store.editing)
+        store.close(Set(tabs))
+        XCTAssertEqual(store.tabs, tabs)
+        store.close([tabs[0]], discardingDrafts: true)
+        XCTAssertEqual(store.draft, "edited two.py")
+        store.saving = true
+        store.open("one.py", preferDiff: false)
+        store.close([tabs[1]], discardingDrafts: true)
+        XCTAssertEqual(store.tabs, [tabs[1]])
+        store.saving = false
+        store.close([tabs[1]], discardingDrafts: true)
+        XCTAssertFalse(store.hasDrafts)
+    }
+
+    func testModesAndDevelopmentPreviewAreIndependent() async {
+        let store = workspace(["a.md", "b.rb"])
+        store.changes["b.rb"] = "U"
+        store.open("a.md", preferDiff: false)
+        XCTAssertEqual(store.mode, .preview)
+        store.show(.source)
+        await store.pending?.value
+        store.open("b.rb", preferDiff: true)
+        await store.pending?.value
+        store.dev(5173)
+        XCTAssertEqual(store.mode, .preview)
+        store.select(ReviewTab("b.rb"))
+        await store.pending?.value
+        XCTAssertEqual(store.mode, .diff)
+        store.select(ReviewTab("a.md"))
+        await store.pending?.value
+        XCTAssertEqual(store.mode, .source)
+        XCTAssertEqual(store.source, "a.md")
+        store.select(ReviewTab(port: 5173))
+        XCTAssertEqual(store.port, 5173)
+        store.close([ReviewTab("b.rb")])
+        XCTAssertEqual(store.port, 5173)
+    }
+
+    func testDuplicateNamesShowDistinctDirectories() {
+        let tabs = ["a/src/main.rs", "b/src/main.rs", "main.rs", "unique.md"].map(ReviewTab.init)
+        XCTAssertEqual(tabs.map { $0.qualifier(among: tabs) }, ["a/src", "b/src", "./", nil])
+    }
+
+    #if os(macOS)
+    func testFileShortcutsUseTheCurrentReviewWindow() {
+        let tabs = ["a.rb", "b.py", "c.rs"].map(ReviewTab.init)
+        let context = ReviewTabContext(tabs: tabs, current: tabs[0], select: { _ in })
+        XCTAssertEqual(context.tab(for: .previous), tabs[2])
+        XCTAssertEqual(context.tab(for: .next), tabs[1])
+        XCTAssertEqual(context.tab(for: .number(2)), tabs[1])
+        XCTAssertNil(context.tab(for: .number(4)))
+    }
+
+    func testHighlightIsRestoredPerFileAndClearedOnClose() async {
+        let store = workspace(["one.py", "two.py"])
+        let editor = ReviewEditor(store: store, jump: nil, jumpID: 0)
+        store.open("one.py", preferDiff: false)
+        await store.pending?.value
+        let first = editor.makeCoordinator()
+        let pane = editor.makePane(first)
+        pane.gutter.highlightedOffset = 2
+        store.open("two.py", preferDiff: false)
+        first.stop()
+        await store.pending?.value
+        let second = editor.makeCoordinator()
+        let other = editor.makePane(second)
+        await second.task?.value
+        XCTAssertNil(other.gutter.highlightedOffset)
+        store.select(ReviewTab("one.py"))
+        second.stop()
+        await store.pending?.value
+        let restored = editor.makeCoordinator()
+        let view = editor.makePane(restored)
+        await restored.task?.value
+        XCTAssertEqual(view.gutter.highlightedOffset, 2)
+        store.close(Set(store.tabs))
+        restored.stop()
+        XCTAssertTrue(store.positions.isEmpty)
+    }
+    #endif
+}

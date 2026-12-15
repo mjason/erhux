@@ -334,7 +334,10 @@ struct ReviewEditor {
 
     @MainActor final class Coordinator: NSObject {
         let store: ReviewStore
-        let key: String
+        let file: String
+        let mode: ReviewMode
+        let base: String
+        let revision: UUID
         var applying = false
         let grammar = ReviewGrammar()
         var lastHighlight: ReviewHighlight?
@@ -345,7 +348,10 @@ struct ReviewEditor {
 
         init(_ store: ReviewStore) {
             self.store = store
-            key = store.base + store.mode.rawValue + store.file
+            file = store.file
+            mode = store.mode
+            base = store.base
+            revision = store.revision
         }
 
         // Undo and redo can mutate storage without a matching text-view delegate callback.
@@ -362,7 +368,7 @@ struct ReviewEditor {
         }
 
         func changed(_ change: NSTextStorage? = nil) {
-            guard !applying, store.editing, let pane, let storage = pane.storage else { return }
+            guard !applying, revision == store.revision, store.editing, let pane, let storage = pane.storage else { return }
             task?.cancel()
             let text = storage.string
             if change != nil || store.draft != text {
@@ -400,7 +406,11 @@ struct ReviewEditor {
 
         func stop() {
             task?.cancel()
-            store.offsets[key] = pane?.scrollY
+            if let pane, store.base == base, store.tabs.contains(ReviewTab(file)) {
+                store.positions[file, default: [:]][mode] = ReviewStore.Position(
+                    y: pane.scrollY, highlight: pane.gutter.highlightedOffset,
+                    selection: pane.editor.isEditable ? pane.selection : nil)
+            }
             NotificationCenter.default.removeObserver(
                 self, name: NSTextStorage.didProcessEditingNotification, object: pane?.storage)
             pane?.editor.delegate = nil
@@ -434,7 +444,16 @@ struct ReviewEditor {
         c.task = Task { [weak pane, weak c] in
             await Task.yield()
             guard !Task.isCancelled, let pane, let c else { return }
-            if let y = store.offsets[c.key], c.lastJump == 0 { pane.restore(y) }
+            if let position = store.positions[c.file]?[c.mode], c.lastJump == 0 {
+                let length = pane.storage?.length ?? 0
+                if pane.editor.isEditable, let range = position.selection,
+                   range.location != NSNotFound, NSMaxRange(range) <= length {
+                    pane.select(range)
+                } else if !pane.editor.isEditable, let offset = position.highlight, offset < length {
+                    pane.gutter.highlightedOffset = offset
+                }
+                pane.restore(position.y)
+            }
             guard text.utf16.count < 300_000 else { return }
             let provider = ReviewSyntax.provider(text, file: file, diff: diff, grammar: c.grammar)
             let app = await provider.async(NSRange(location: 0, length: text.utf16.count))

@@ -12,8 +12,11 @@ struct ReviewView: View {
     @State private var port = "5173"
     @State private var askPort = false
     @State private var discard = false
+    @State private var closing = Set<ReviewTab>()
+    @State private var confirmClose = false
     @State private var checkpoint = false
-    @State private var scripts = false
+    @State private var scriptTab: ReviewTab?
+    private var scripts: Bool { scriptTab != nil && scriptTab == store.currentTab }
     @State private var width: CGFloat = .infinity
     @State private var focus = false
     @State private var autoRefresh = false
@@ -51,12 +54,7 @@ struct ReviewView: View {
     @ToolbarContentBuilder
     private func controls(shown: Bool) -> some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            if store.editing {
-                Button("取消", systemImage: "xmark") {
-                    finishInput()
-                    if store.draft != store.source { discard = true } else { cancelEdit() }
-                }.labelStyle(.iconOnly).help("取消编辑").disabled(store.saving)
-            } else if focus {
+            if focus {
                 Button("退出专注", systemImage: "arrow.down.right.and.arrow.up.left") { focus = false }
                     .labelStyle(.iconOnly).help("退出专注")
             } else {
@@ -64,11 +62,7 @@ struct ReviewView: View {
                     .labelStyle(.iconOnly).tint(shown ? ReviewMetrics.accent : nil).help("文件导航")
             }
         }
-        if store.editing {
-            ToolbarItem(placement: .principal) {
-                Text((store.file as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
-            }
-        } else if !store.file.isEmpty && store.modes.count > 1 {
+        if !store.editing && !store.file.isEmpty && store.modes.count > 1 {
             let modes = ToolbarItem(placement: .principal) { modeControl }
             if #available(macOS 26, iOS 26, *) {
                 modes.sharedBackgroundVisibility(.hidden)
@@ -78,6 +72,10 @@ struct ReviewView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if store.editing {
+                Button("取消", systemImage: "xmark") {
+                    finishInput()
+                    if store.draft != store.source { discard = true } else { cancelEdit() }
+                }.labelStyle(.iconOnly).help("取消编辑").disabled(store.saving)
                 Button("保存", systemImage: "checkmark") {
                     finishInput()
                     Task { await store.save() }
@@ -94,7 +92,7 @@ struct ReviewView: View {
         }
     }
 
-    var body: some View {
+    private var workspace: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 840
             let shown = !focus && (sidebar ?? wide)
@@ -103,7 +101,7 @@ struct ReviewView: View {
                     if shown && wide {
                         tree(wide)
                     }
-                    document.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    document(availableWidth: geo.size.width - (shown && wide ? 268 : 0)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if shown && !wide {
                     Color.black.opacity(0.48).onTapGesture { sidebar = false }
@@ -117,13 +115,30 @@ struct ReviewView: View {
         .background(Color(white: 0.075).ignoresSafeArea())
         .foregroundStyle(.primary).preferredColorScheme(.dark)
         .onChange(of: search) { jump = nil }
-        .onChange(of: store.file) {
-            scripts = false
+        .onChange(of: store.currentTab) {
+            if store.currentTab == nil { sidebar = true }
+            jump = nil
+            scriptTab = nil
             finding = false
             autoRefresh = false
             width = .infinity
         }
         .onChange(of: store.revision) { if jump != nil { jump = nil } }
+    }
+
+    #if os(macOS)
+    private var tabContext: ReviewTabContext? {
+        guard !store.saving else { return nil }
+        return ReviewTabContext(tabs: store.tabs, current: store.currentTab, select: selectTab)
+    }
+    #endif
+
+    var body: some View {
+        workspace
+        #if os(macOS)
+        .focusedSceneValue(\.reviewTabs, tabContext)
+        .background(ReviewTabKeys(tabs: tabContext))
+        #endif
         .alert(
             "代码审阅",
             isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
@@ -150,6 +165,14 @@ struct ReviewView: View {
                 // Let SwiftUI dismiss the prompt before replacing the active editor.
                 Task { @MainActor in cancelEdit() }
             }
+        }
+        .alert("放弃未保存的更改并关闭？", isPresented: $confirmClose) {
+            Button("取消", role: .cancel) {}
+            Button("放弃并关闭", role: .destructive) {
+                store.close(closing, discardingDrafts: true)
+            }
+        } message: {
+            Text(store.tabs.filter { closing.contains($0) && store.isDirty($0) }.map(\.path).joined(separator: "\n"))
         }
         .alert("记录本轮起点？", isPresented: $checkpoint) {
             Button("记录") { Task { await store.checkpoint() } }
@@ -178,6 +201,22 @@ struct ReviewView: View {
         }
     }
 
+    private func selectTab(_ tab: ReviewTab) {
+        guard store.currentTab != tab else { return }
+        finishInput()
+        store.select(tab)
+    }
+
+    private func closeTabs(_ targets: Set<ReviewTab>) {
+        if let current = store.currentTab, targets.contains(current) { finishInput() }
+        if targets.contains(where: store.isDirty) {
+            closing = targets
+            confirmClose = true
+        } else {
+            store.close(targets)
+        }
+    }
+
     private func finishInput() {
         // Commit marked text and release the keyboard before replacing the editor.
         #if os(iOS)
@@ -195,14 +234,15 @@ struct ReviewView: View {
         Menu {
             Button("专注阅读", systemImage: "arrow.up.left.and.arrow.down.right") { focus = true }
             if store.project?.git == true {
-                Button("记录本轮起点", systemImage: "camera") { checkpoint = true }
+                Button("记录本轮起点", systemImage: "camera") { checkpoint = true }.disabled(store.hasDrafts)
                 comparison
             }
             Button("开发服务器", systemImage: "network") { askPort = true }
             if store.mode == .preview && !store.binary {
                 if store.base != "last" { Toggle("自动刷新", isOn: $autoRefresh) }
                 if !["md", "markdown"].contains(store.ext) {
-                    Toggle("允许此页面运行 JavaScript", isOn: $scripts)
+                    Toggle("允许此页面运行 JavaScript", isOn: Binding(
+                        get: { scripts }, set: { scriptTab = $0 ? store.currentTab : nil }))
                     Picker("页面宽度", selection: $width) {
                         Text("自适应").tag(CGFloat.infinity)
                         Text("手机").tag(CGFloat(390))
@@ -226,7 +266,7 @@ struct ReviewView: View {
             Text("工作区").tag("HEAD")
             Text("上次提交").tag("last")
             if let snapshot = store.snapshot { Text("本轮修改").tag(snapshot) }
-        }
+        }.disabled(store.hasDrafts || store.editing)
     }
     private func tint(_ status: String?) -> Color {
         switch status {
@@ -258,6 +298,7 @@ struct ReviewView: View {
                             if row.dir {
                                 store.toggle(row.id)
                             } else {
+                                finishInput()
                                 store.open(row.id, preferDiff: store.onlyChanges)
                                 if !wide { sidebar = false }
                             }
@@ -313,11 +354,53 @@ struct ReviewView: View {
         .font(.system(size: 14))
         .padding(.top, (48 - ReviewMetrics.control) / 2)
         .frame(width: 268).background(Color(white: 0.115))
-        .buttonStyle(.plain).disabled(store.editing)
+        .buttonStyle(.plain).disabled(store.saving)
     }
 
-    private var document: some View {
+    private func tabBar(availableWidth: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ReviewTabs(store: store, select: selectTab, close: closeTabs)
+            if !store.editing && !store.readFailed {
+                HStack(spacing: 0) {
+                    if store.mode == .diff && availableWidth > 570 {
+                        HStack(spacing: 8) {
+                            Text("+\(store.diff.added)").foregroundStyle(.green)
+                            Text("−\(store.diff.removed)").foregroundStyle(.red)
+                        }.font(.caption.monospacedDigit().bold()).padding(.trailing, 10)
+                    }
+                    if store.mode != .preview {
+                        icon("magnifyingglass", "查找", active: finding) { finding.toggle() }
+                            .keyboardShortcut("f", modifiers: .command)
+                        if store.mode == .diff {
+                            if !finding {
+                                HStack(spacing: 0) {
+                                    icon("chevron.up", "上一处") { move(false) }
+                                    Divider().frame(height: 15)
+                                    icon("chevron.down", "下一处") { move(true) }
+                                }.background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                                .disabled(store.diff.hunks.isEmpty)
+                                .padding(.leading, 5)
+                            }
+                        } else if store.base != "last" && store.bytes.count <= 2 << 20 {
+                            icon("pencil", "编辑") {
+                                store.draft = store.source
+                                store.editing = true
+                                finding = false
+                            }.disabled(store.loading)
+                        }
+                    }
+                }.fixedSize().padding(.trailing, 8).disabled(store.loading)
+            }
+        }
+        .frame(height: 48)
+        .background(Color(white: 0.105), ignoresSafeAreaEdges: [])
+    }
+
+    private func document(availableWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
+            if !focus && !store.tabs.isEmpty {
+                tabBar(availableWidth: availableWidth)
+            }
             if store.loading && !store.refreshingDocument {
                 Spacer()
                 ProgressView()
@@ -329,50 +412,7 @@ struct ReviewView: View {
                 ContentUnavailableView(
                     "选择文件", systemImage: "sidebar.left", description: Text("从文件导航栏打开源码或更改"))
             } else {
-                if !focus && !store.editing {
-                    HStack(spacing: 0) {
-                        ReviewFileIcon.file((store.file as NSString).lastPathComponent)
-                            .padding(.trailing, 6)
-                        Menu {
-                            ForEach(store.recent, id: \.self) { path in
-                                Button(path) { store.open(path, preferDiff: false) }
-                            }
-                        } label: {
-                            Text((store.file as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                .font(.system(size: 14, weight: .medium))
-                        }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 2)
-                        if store.mode == .diff {
-                            HStack(spacing: 8) {
-                                Text("+\(store.diff.added)").foregroundStyle(.green)
-                                Text("−\(store.diff.removed)").foregroundStyle(.red)
-                            }.font(.caption.monospacedDigit().bold()).padding(.trailing, 10)
-                        }
-                        if store.mode != .preview {
-                            icon("magnifyingglass", "查找", active: finding) { finding.toggle() }
-                                .keyboardShortcut("f", modifiers: .command)
-                            if store.mode == .diff {
-                                if !finding {
-                                    HStack(spacing: 0) {
-                                        icon("chevron.up", "上一处") { move(false) }
-                                        Divider().frame(height: 15)
-                                        icon("chevron.down", "下一处") { move(true) }
-                                    }.background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-                                    .disabled(store.diff.hunks.isEmpty)
-                                    .padding(.leading, 5)
-                                }
-                            } else if store.base != "last" && store.bytes.count <= 2 << 20 {
-                                icon("pencil", "编辑") {
-                                    store.draft = store.source
-                                    store.editing = true
-                                    finding = false
-                                }.disabled(store.loading)
-                            }
-                        }
-                    }.padding(.leading, 16).padding(.trailing, 12).frame(height: 48)
-                    Divider()
-                }
-                if finding && store.mode != .preview {
+                if finding && !store.editing && store.mode != .preview {
                     HStack(spacing: 4) {
                         ReviewSearchField(title: "在文件中查找", text: $search, autofocus: true,
                             submit: { move(true) }, dismiss: { finding = false })
@@ -389,7 +429,6 @@ struct ReviewView: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: store.revision)
     }
 
     private func move(_ forward: Bool) {
