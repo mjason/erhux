@@ -10,7 +10,14 @@ import SwiftUI
 #endif
 
 #if os(macOS)
-    typealias CodeTextView = NSTextView
+    final class CodeTextView: NSTextView {
+        weak var gutter: ReviewGutter?
+
+        override func mouseDown(with event: NSEvent) {
+            gutter?.markLine(with: event)
+            super.mouseDown(with: event)
+        }
+    }
     typealias CodeView = NSView
 #else
     typealias CodeTextView = UITextView
@@ -66,15 +73,30 @@ struct ReviewLineIndex {
 final class ReviewGutter: CodeView {
     weak var editor: CodeTextView?
     var lines = ReviewLineIndex("")
+    var showsNumbers = true
+    var numberWidth: CGFloat {
+        showsNumbers ? CGFloat(max(3, String(lines.starts.count).count)) * 8 + 18 : 0
+    }
+    var highlightedOffset: Int? {
+        didSet { if oldValue != highlightedOffset { refresh() } }
+    }
 
     #if os(macOS)
         override var isFlipped: Bool { true }
         @objc func refresh() { needsDisplay = true }
+        override func mouseDown(with event: NSEvent) { markLine(with: event) }
+
+        func markLine(with event: NSEvent) {
+            guard editor?.isEditable == false, event.clickCount == 1 else { return }
+            highlight(at: convert(event.locationInWindow, from: nil).y)
+        }
     #else
         func refresh() { setNeedsDisplay() }
     #endif
 
-    override func draw(_ rect: CGRect) {
+    // Use the same viewport geometry for taps, line numbers and the full-width
+    // background. A wrapped paragraph is one logical source line.
+    private func visibleLines(_ visit: (NSRange, CGRect, CGFloat) -> Bool) {
         guard let editor, let layout = editor.textLayoutManager, let content = layout.textContentManager,
             let viewport = layout.textViewportLayoutController.viewportRange
         else { return }
@@ -83,22 +105,57 @@ final class ReviewGutter: CodeView {
         #else
             let origin = editor.textContainerInset.top - editor.contentOffset.y
         #endif
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: ReviewFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: ReviewColor(white: 0.54, alpha: 1),
-        ]
         // Enumerate only fragments already laid out by the viewport controller.
         layout.enumerateTextLayoutFragments(from: viewport.location, options: []) { fragment in
             let top = origin + fragment.layoutFragmentFrame.minY
             guard top < bounds.maxY else { return false }
-            guard let first = fragment.textLineFragments.first else { return true }
-            let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
-            let number = lines.number(at: start)
-            guard number > 0, lines.starts[number - 1] == start else { return true }
+            let range = fragment.rangeInElement
+            guard !range.isEmpty, let first = fragment.textLineFragments.first else { return true }
+            let start = content.offset(from: content.documentRange.location, to: range.location)
+            let length = content.offset(from: range.location, to: range.endLocation)
+            var height = fragment.layoutFragmentFrame.height
+            if let last = fragment.textLineFragments.last, last.characterRange.length == 0 {
+                height = last.typographicBounds.minY
+            }
+            let frame = CGRect(x: 0, y: top, width: bounds.width, height: height)
+            return visit(NSRange(location: start, length: length), frame, top + first.typographicBounds.midY)
+        }
+    }
+
+    func highlight(at y: CGFloat) {
+        var offset: Int?
+        visibleLines { range, frame, _ in
+            if y >= frame.maxY { return true }
+            if y >= frame.minY { offset = range.location }
+            return false
+        }
+        highlightedOffset = offset
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard showsNumbers || highlightedOffset != nil else { return }
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: ReviewFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        ]
+        let width = numberWidth
+        visibleLines { range, frame, center in
+            let active = highlightedOffset.map { NSLocationInRange($0, range) } ?? false
+            if active {
+                ReviewColor(red: 0.55, green: 0.75, blue: 1, alpha: 0.12).setFill()
+                #if os(macOS)
+                    frame.fill()
+                #else
+                    UIRectFillUsingBlendMode(frame, .normal)
+                #endif
+            }
+            guard showsNumbers else { return !active }
+            let number = lines.number(at: range.location)
+            guard number > 0, lines.starts[number - 1] == range.location else { return true }
+            attrs[.foregroundColor] = ReviewColor(white: active ? 0.95 : 0.54, alpha: 1)
             let label = String(number) as NSString
             let size = label.size(withAttributes: attrs)
-            let y = top + first.typographicBounds.midY - size.height / 2
-            label.draw(at: CGPoint(x: bounds.width - size.width - 8, y: y.rounded()), withAttributes: attrs)
+            let y = center - size.height / 2
+            label.draw(at: CGPoint(x: width - size.width - 8, y: y.rounded()), withAttributes: attrs)
             return true
         }
     }
@@ -140,15 +197,16 @@ final class ReviewPane: CodeView {
     init(diff: Bool) {
         super.init(frame: .zero)
         let background = ReviewColor(white: 0.075, alpha: 1)
-        editor.backgroundColor = background
         editor.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         editor.textColor = ReviewColor(white: 0.89, alpha: 1)
         editor.isSelectable = true
         gutter.editor = editor
-        gutter.isHidden = diff
+        gutter.showsNumbers = !diff
+        addSubview(gutter)
         #if os(macOS)
             wantsLayer = true
             layer?.backgroundColor = background.cgColor
+            editor.drawsBackground = false
             editor.isRichText = false
             editor.allowsUndo = true
             editor.isAutomaticQuoteSubstitutionEnabled = false
@@ -168,16 +226,18 @@ final class ReviewPane: CodeView {
             scroll.hasVerticalScroller = true
             scroll.hasHorizontalScroller = true
             scroll.autohidesScrollers = true
-            scroll.backgroundColor = background
+            scroll.drawsBackground = false
             scroll.documentView = editor
             scroll.contentView.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(
                 gutter, selector: #selector(ReviewGutter.refresh),
                 name: NSView.boundsDidChangeNotification, object: scroll.contentView)
             addSubview(scroll)
+            editor.gutter = gutter
         #else
             backgroundColor = background
-            gutter.backgroundColor = background
+            gutter.backgroundColor = .clear
+            editor.backgroundColor = .clear
             editor.textContainerInset = UIEdgeInsets(top: 10, left: 4, bottom: 12, right: 4)
             editor.contentInsetAdjustmentBehavior = .never
             editor.autocorrectionType = .no
@@ -188,9 +248,18 @@ final class ReviewPane: CodeView {
             editor.spellCheckingType = .no
             editor.keyboardDismissMode = .interactive
             addSubview(editor)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(markLine(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            addGestureRecognizer(tap)
         #endif
-        addSubview(gutter)
     }
+
+    #if os(iOS)
+        @objc private func markLine(_ tap: UITapGestureRecognizer) {
+            if !editor.isEditable { gutter.highlight(at: tap.location(in: gutter).y) }
+        }
+    #endif
 
     required init?(coder: NSCoder) { fatalError("Use init(diff:)") }
 
@@ -207,9 +276,8 @@ final class ReviewPane: CodeView {
     #endif
 
     private func arrange() {
-        let width: CGFloat =
-            gutter.isHidden ? 0 : CGFloat(max(3, String(gutter.lines.starts.count).count)) * 8 + 18
-        gutter.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        let width = gutter.numberWidth
+        gutter.frame = bounds
         let frame = CGRect(x: width, y: 0, width: max(0, bounds.width - width), height: bounds.height)
         #if os(macOS)
             scroll.frame = frame
@@ -221,7 +289,7 @@ final class ReviewPane: CodeView {
     }
 
     func index(_ text: String, change: NSTextStorage? = nil) {
-        guard !gutter.isHidden else { return }
+        guard gutter.showsNumbers else { return }
         if let change {
             gutter.lines.replace(in: text as NSString, edited: change.editedRange, delta: change.changeInLength)
         } else {
@@ -247,6 +315,7 @@ final class ReviewPane: CodeView {
     }
 
     func select(_ range: NSRange) {
+        if !editor.isEditable { gutter.highlightedOffset = range.location }
         #if os(macOS)
             editor.setSelectedRange(range)
         #else
@@ -392,6 +461,7 @@ struct ReviewEditor {
         let editable = store.editing && !store.saving
         if pane.editor.isEditable != editable {
             pane.editor.isEditable = editable
+            pane.gutter.highlightedOffset = nil
             if editable {
                 #if os(macOS)
                     pane.window?.makeFirstResponder(pane.editor)
@@ -417,6 +487,13 @@ struct ReviewEditor {
         static func dismantleNSView(_ view: ReviewPane, coordinator: Coordinator) { coordinator.stop() }
     }
 #else
+    extension ReviewPane: UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+
     extension ReviewEditor.Coordinator: UITextViewDelegate {
         func textViewDidChange(_ textView: UITextView) { changed() }
         func scrollViewDidScroll(_ scrollView: UIScrollView) { pane?.gutter.refresh() }

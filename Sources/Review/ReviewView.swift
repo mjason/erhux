@@ -102,7 +102,6 @@ struct ReviewView: View {
                 HStack(spacing: 0) {
                     if shown && wide {
                         tree(wide)
-                        Divider()
                     }
                     document.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -265,15 +264,14 @@ struct ReviewView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if row.dir {
-                                    Image(systemName: store.isExpanded(row.id) ? "chevron.down" : "chevron.right")
-                                        .font(.system(size: 10, weight: .bold)).frame(width: 11)
+                                    let expanded = store.isExpanded(row.id)
+                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary).frame(width: 10)
+                                    ReviewFileIcon.folder(expanded: expanded)
+                                } else {
+                                    ReviewFileIcon.file(row.name).padding(.leading, 16)
                                 }
-                                Image(
-                                    systemName: row.dir
-                                        ? "folder.fill" : row.name.hasSuffix(".swift") ? "swift" : "doc.text"
-                                )
-                                .foregroundStyle(row.dir ? Color.blue.opacity(0.85) : Color.secondary).frame(
-                                    width: 18)
                                 Text(row.name).lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
                                 if let flag = store.changes[row.id] {
@@ -284,11 +282,11 @@ struct ReviewView: View {
                                 }
                             }
                             .foregroundStyle(tint(store.changes[row.id])).padding(
-                                .leading, 10 + CGFloat(min(row.depth, 6)) * 12
+                                .leading, 8 + CGFloat(min(row.depth, 6)) * 14
                             ).padding(.trailing, 10)
-                            .frame(height: 38).background(
+                            .frame(height: ReviewMetrics.rowHeight).background(
                                 store.file == row.id ? Color.blue.opacity(0.28) : .clear,
-                                in: RoundedRectangle(cornerRadius: 8)
+                                in: RoundedRectangle(cornerRadius: 5)
                             )
                             .contentShape(Rectangle())
                         }
@@ -333,6 +331,8 @@ struct ReviewView: View {
             } else {
                 if !focus && !store.editing {
                     HStack(spacing: 0) {
+                        ReviewFileIcon.file((store.file as NSString).lastPathComponent)
+                            .padding(.trailing, 6)
                         Menu {
                             ForEach(store.recent, id: \.self) { path in
                                 Button(path) { store.open(path, preferDiff: false) }

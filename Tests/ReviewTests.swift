@@ -4,6 +4,25 @@ import XCTest
 @testable import ErhuX
 
 final class ReviewTests: XCTestCase {
+    @MainActor func testFileIconsUseBundledGlyphsAndMatchSourceLanguages() throws {
+        for file in ["ashare_daily.rb", "Foo.RB", "Gemfile", "Rakefile"] {
+            XCTAssertEqual(ReviewFileIcon.file(file).glyph, "dev-ruby")
+        }
+        XCTAssertEqual(ReviewFileIcon.file("kernel.cu").glyph, ReviewFileIcon.code(.cuda).glyph)
+        XCTAssertEqual(ReviewFileIcon.file("unknown.xyz").glyph, "cod-file")
+        let files = ["Dockerfile", "Makefile", "package.json", "tsconfig.json", ".gitignore", "LICENSE",
+                     ".env", "view.vue", "view.svelte", "a.ipynb", "a.png", "a.ico", "a.svg", "a.pdf",
+                     "a.csv", "a.xml", "a.lock", "a.zip", "unknown.xyz"]
+        let icons = ReviewLanguage.allCases.map(ReviewFileIcon.code) + files.map(ReviewFileIcon.file)
+            + [ReviewFileIcon.folder(expanded: false), ReviewFileIcon.folder(expanded: true)]
+        for icon in icons {
+            let box = try XCTUnwrap(icon.outline, icon.glyph).boundingRect
+            XCTAssertEqual(box.midX, 8, accuracy: 0.01, icon.glyph)
+            XCTAssertEqual(box.midY, 8, accuracy: 0.01, icon.glyph)
+            XCTAssertEqual(max(box.width, box.height), 16, accuracy: 0.01, icon.glyph)
+        }
+    }
+
     @MainActor func testReviewKeepsPaneDirectoryWhenResolvingRepositoryRoot() {
         let connection = ErhuConnection(
             profile: ServerProfile(), token: Data(),
@@ -119,6 +138,41 @@ extension ReviewTests {
     }
 
     #if os(macOS)
+        @MainActor func testReadOnlyLineHighlightPreservesSelectionAndText() throws {
+            let text = "first🙂\r\n\nlet value = 1\nlast"
+            for diff in [false, true] {
+                let pane = ReviewPane(diff: diff)
+                pane.frame = NSRect(x: 0, y: 0, width: 480, height: 260)
+                let window = NSWindow(
+                    contentRect: pane.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                window.contentView = pane
+                pane.editor.isEditable = false
+                pane.editor.string = text
+                pane.index(text)
+                pane.layoutSubtreeIfNeeded()
+                let layout = try XCTUnwrap(pane.editor.textLayoutManager)
+                layout.textViewportLayoutController.layoutViewport()
+                let copy = (text as NSString).range(of: "first")
+                pane.editor.setSelectedRange(copy)
+                var rows = [CGRect]()
+                layout.enumerateTextLayoutFragments(from: nil) { fragment in
+                    rows.append(fragment.layoutFragmentFrame)
+                    return true
+                }
+                XCTAssertGreaterThanOrEqual(rows.count, 4)
+                let origin = pane.editor.textContainerOrigin.y
+                for (i, offset) in ReviewLineIndex(text).starts.enumerated() where rows.indices.contains(i) {
+                    pane.gutter.highlight(at: origin + rows[i].midY)
+                    XCTAssertEqual(pane.gutter.highlightedOffset, offset)
+                }
+                pane.gutter.highlight(at: pane.bounds.maxY - 1)
+                XCTAssertNil(pane.gutter.highlightedOffset)
+                XCTAssertEqual(pane.selection, copy)
+                XCTAssertEqual(pane.storage?.string, text)
+                XCTAssertFalse(pane.editor.isEditable)
+            }
+        }
+
         @MainActor func testNativeTextKitEditingAndJump() async throws {
             let store = ReviewStore(remote: ReviewRemote(profile: ServerProfile(), token: Data(), root: "/tmp"))
             store.file = "Sample.swift"
@@ -138,11 +192,13 @@ extension ReviewTests {
             ReviewEditor(store: store, jump: target, jumpID: 1).update(pane, coordinator)
             await coordinator.task?.value
             XCTAssertEqual(pane.selection, target)
+            XCTAssertEqual(pane.gutter.highlightedOffset, target.location)
             XCTAssertEqual(pane.storage?.string, store.source)
             XCTAssertFalse(pane.gutter.isHidden)
             store.draft = store.source
             store.editing = true
             editor.update(pane, coordinator)
+            XCTAssertNil(pane.gutter.highlightedOffset)
             pane.editor.insertText("编辑", replacementRange: target)
             await coordinator.task?.value
             XCTAssertEqual(store.draft, "let value = 1\n// 编辑\n")

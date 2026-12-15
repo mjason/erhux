@@ -11,10 +11,12 @@
 		02CE9328BE4D57034E9ABD2B /* ErhuXTerminal-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1E09ECE8DE6297EA61F1A291 /* ErhuXTerminal-Regular.ttf */; };
 		03F484944CFFCDE13D76F500 /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6724EEC80F8A22738ED5CD39 /* TerminalSurface.swift */; };
 		05C68C2B0EA16CF653937B37 /* ReviewControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4DAE7EF0A66A1560AD26AE /* ReviewControls.swift */; };
+		070D93312834EE3B1E5238D5 /* ReviewFileIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63939D570A4CBABC255517F /* ReviewFileIcon.swift */; };
 		085344802058C7CEDFA76E09 /* tree-sitter-python.c in Sources */ = {isa = PBXBuildFile; fileRef = 818420B9C4FA2C0E2ECA5B16 /* tree-sitter-python.c */; };
 		0BAA533524DA460F334A377F /* TreeSitterCUDA in Frameworks */ = {isa = PBXBuildFile; productRef = CD157A9D09107A9A56655481 /* TreeSitterCUDA */; };
 		0C60E8883339584D801AE717 /* TreeSitterPHP in Frameworks */ = {isa = PBXBuildFile; productRef = 008C23C578897D77BD455789 /* TreeSitterPHP */; };
 		0E062C72524FE29A583FB4D6 /* SPCInputSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 661FA9351342155EA772329B /* SPCInputSource.swift */; };
+		1160D43D17E2BE7C2B2B2308 /* ReviewFileIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63939D570A4CBABC255517F /* ReviewFileIcon.swift */; };
 		15A30681465158CA28CEC34D /* LocalPreviewHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8B97ABD5060013782C0A05 /* LocalPreviewHTTP.swift */; };
 		16334F4B1D04B847206AC582 /* ClipboardUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 499137EEB5C443CF2CB78183 /* ClipboardUpload.swift */; };
 		168D27E747595FCF4CD57C61 /* JetBrainsMono-Notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 46AA170EFEA543F40CE1E12F /* JetBrainsMono-Notices.txt */; };
@@ -215,6 +217,7 @@
 		8D46CBE1DE435C4C3402A6B1 /* TerminalSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
 		A14B4AC5F1FD767566F198DB /* PreviewWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewWindow.swift; sourceTree = "<group>"; };
 		A22857A5DEB9F907441FCFF8 /* ServerCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCatalog.swift; sourceTree = "<group>"; };
+		A63939D570A4CBABC255517F /* ReviewFileIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewFileIcon.swift; sourceTree = "<group>"; };
 		A82214EF9DBC4B43C0D09917 /* ErhuConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErhuConnection.swift; sourceTree = "<group>"; };
 		A85795BD09F06606B1F8B037 /* ReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
 		A8E28F1E87A5087F6B2E068C /* OperationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationSheet.swift; sourceTree = "<group>"; };
@@ -414,6 +417,7 @@
 				AA4DAE7EF0A66A1560AD26AE /* ReviewControls.swift */,
 				22591A23CF48AF4C68E1B326 /* ReviewDiff.swift */,
 				F847B3EE803941E4CD1CB002 /* ReviewEditor.swift */,
+				A63939D570A4CBABC255517F /* ReviewFileIcon.swift */,
 				6C37332C33744ABC6883A38F /* ReviewLanguage.swift */,
 				19B489678810978F43662766 /* ReviewPreview.swift */,
 				393EADD70B64B03BE9AFB650 /* ReviewStore.swift */,
@@ -737,6 +741,7 @@
 				05C68C2B0EA16CF653937B37 /* ReviewControls.swift in Sources */,
 				DDA211A471491F39A66ACD3A /* ReviewDiff.swift in Sources */,
 				D37C7B97902EDFE697A3BF60 /* ReviewEditor.swift in Sources */,
+				070D93312834EE3B1E5238D5 /* ReviewFileIcon.swift in Sources */,
 				EC07C71202808F16BF9E4139 /* ReviewLanguage.swift in Sources */,
 				FF5A58A147583463DFCC62BB /* ReviewPreview.swift in Sources */,
 				A8109E016C1520146501A696 /* ReviewStore.swift in Sources */,
@@ -781,6 +786,7 @@
 				B1FD240B834D55973CE62F1F /* ReviewControls.swift in Sources */,
 				57CE6AF2F0B621E70F1823DF /* ReviewDiff.swift in Sources */,
 				DB260D4A899B8F87FA0E55E9 /* ReviewEditor.swift in Sources */,
+				1160D43D17E2BE7C2B2B2308 /* ReviewFileIcon.swift in Sources */,
 				37ED1B8E8FA3112DD632269D /* ReviewLanguage.swift in Sources */,
 				264A5EDE78B1B2757EAC23A0 /* ReviewPreview.swift in Sources */,
 				955AA98BAF79CBD545C43D41 /* ReviewStore.swift in Sources */,

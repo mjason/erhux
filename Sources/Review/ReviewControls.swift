@@ -4,9 +4,11 @@ enum ReviewMetrics {
     #if os(macOS)
     static let hit: CGFloat = 36
     static let control: CGFloat = 31
+    static let rowHeight: CGFloat = 26
     #else
     static let hit: CGFloat = 44
     static let control: CGFloat = 36
+    static let rowHeight: CGFloat = 40
     #endif
     static let accent = WorkspaceTheme.accent
 }
