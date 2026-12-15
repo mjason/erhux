@@ -51,6 +51,7 @@ struct ReviewFileIcon: View {
 
     static func code(_ language: ReviewLanguage) -> Self {
         switch language {
+        case .gitignore: Self("dev-git", .orange)
         case .swift: Self("dev-swift", .orange)
         case .c: Self("custom-c", .cyan)
         case .cpp: Self("custom-cpp", .cyan)

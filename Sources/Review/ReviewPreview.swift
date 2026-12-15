@@ -5,7 +5,6 @@ import WebKit
 @MainActor
 struct ReviewPreview {
     let store: ReviewStore
-    let scripts: Bool
 
     @MainActor
     final class Handler: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandler,
@@ -16,18 +15,25 @@ struct ReviewPreview {
         let path: String
         let data: Data
         let markdown: Bool
+        let html: Bool
         let scripts: Bool
-        let base: String
+        let readResource: (String) async throws -> Data
         weak var store: ReviewStore?
+        private var reportTask: Task<Void, Never>?
+        private var navigation: PreviewWebView.Coordinator?
         var jobs = [ObjectIdentifier: Task<Void, Never>]()
-        init(store: ReviewStore, scripts: Bool) {
+        init(store: ReviewStore, readResource: ((String) async throws -> Data)? = nil) {
             remote = store.remote
             port = store.port
             path = port == 0 ? "/" + store.file : "/"
             data = store.bytes
-            base = store.base
+            let operation = store.base == "last" ? "lastFile" : "read"
+            self.readResource = readResource ?? { [remote] path in
+                try await remote.fetch(operation, path)
+            }
             markdown = ["md", "markdown"].contains(store.ext)
-            self.scripts = scripts
+            html = store.isHTML
+            scripts = store.scriptsEnabled
             self.store = store
         }
 
@@ -95,9 +101,7 @@ struct ReviewPreview {
                 do {
                     let main = url.path == path
                     let ext = url.pathExtension.lowercased()
-                    var mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-                    if ["js", "mjs"].contains(ext) { mime = "text/javascript" }
-                    if ext == "css" { mime = "text/css" }
+                    var mime = Self.mimeType(ext)
                     var bytes: Data
                     if port != 0 {
                         bytes = try await remote.fetch(
@@ -114,11 +118,12 @@ struct ReviewPreview {
                         }
                     } else {
                         guard !markdown || mime.hasPrefix("image/") else { throw ErhuError.invalidFrame }
-                        bytes = try await remote.fetch(
-                            base == "last" ? "lastFile" : "read", String(url.path.dropFirst()))
+                        bytes = try await readResource(String(url.path.dropFirst()))
                     }
                     if mime == "text/html" {
-                        let script = scripts && !markdown ? "review: 'unsafe-inline'" : "'none'"
+                        // Development server requests stay on the review: scheme.
+                        let script = scripts && !markdown
+                            ? "review: 'unsafe-inline'; connect-src review:" : "'none'"
                         let policy =
                             "default-src 'none'; base-uri 'none'; form-action 'none'; img-src review: data: blob:; style-src review: 'unsafe-inline'; font-src review: data:; script-src "
                             + script
@@ -142,9 +147,79 @@ struct ReviewPreview {
             }
         }
 
+        // Use the same HTTP origin, cookie and directory scope as erhu-wv.
+        // Never register the project-wide review: scheme in this WebView.
+        private func reportView(_ config: WKWebViewConfiguration) -> WKWebView {
+            let view = WKWebView(frame: .zero, configuration: config)
+            view.allowsBackForwardNavigationGestures = true
+            let entry = (path as NSString).lastPathComponent
+            let folder = (String(path.dropFirst()) as NSString).deletingLastPathComponent
+            reportTask = Task { [weak self, weak view, data, readResource] in
+                do {
+                    let server = try LocalPreviewHTTP()
+                    defer { server.stop() }
+                    let page = try await server.start(entry: Data(entry.utf8))
+                    guard !Task.isCancelled else { return }
+                    if let view, let self {
+                        navigation = PreviewWebView.Coordinator(origin: page.url)
+                        view.navigationDelegate = navigation
+                        PreviewWebView.load(page, in: view)
+                    } else { return }
+                    for await request in server.requests {
+                        defer { request.connection.cancel() }
+                        guard !Task.isCancelled else { return }
+                        let name = request.path.isEmpty ? entry : String(data: request.path, encoding: .utf8)
+                        var body: Data?
+                        var mime = "application/octet-stream"
+                        // LocalPreviewHTTP has already validated each path component.
+                        if let name {
+                            let resource = folder.isEmpty ? name : folder + "/" + name
+                            body = name == entry ? data : try? await readResource(resource)
+                            mime = Self.mimeType((name as NSString).pathExtension.lowercased())
+                            // Workspace text is UTF-8. Do not let WebKit guess a legacy
+                            // encoding for inline scripts containing non-ASCII filenames.
+                            if mime.hasPrefix("text/") { mime += "; charset=utf-8" }
+                        }
+                        do {
+                            try await request.reply(status: body == nil ? 404 : 200, mime: mime,
+                                                    size: UInt64(body?.count ?? 0))
+                            try await request.connection.sendBytes(request.head ? Data() : body ?? Data(), finish: true)
+                        } catch {
+                            // A cancelled fetch must not close the rest of the page.
+                            continue
+                        }
+                    }
+                } catch {
+                    if !Task.isCancelled { self?.store?.error = error.localizedDescription }
+                }
+            }
+            return view
+        }
+
+        private static func mimeType(_ ext: String) -> String {
+            switch ext {
+            case "js", "mjs": "text/javascript"
+            case "css": "text/css"
+            case "html", "htm": "text/html"
+            case "json": "application/json"
+            case "csv": "text/csv"
+            default: UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+            }
+        }
+
+        func close(_ web: WKWebView) {
+            reportTask?.cancel()
+            PreviewWebView.close(web)
+        }
+
+        deinit { reportTask?.cancel() }
+
         func make() -> WKWebView {
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
+            if scripts && html {
+                return reportView(config)
+            }
             config.setURLSchemeHandler(self, forURLScheme: "review")
             config.defaultWebpagePreferences.allowsContentJavaScript = scripts && !markdown
             if markdown {
@@ -189,16 +264,18 @@ struct ReviewPreview {
             return view
         }
     }
-    func makeCoordinator() -> Handler { Handler(store: store, scripts: scripts) }
+    func makeCoordinator() -> Handler { Handler(store: store) }
 }
 #if os(macOS)
     extension ReviewPreview: NSViewRepresentable {
         func makeNSView(context: Context) -> WKWebView { context.coordinator.make() }
         func updateNSView(_ view: WKWebView, context: Context) {}
+        static func dismantleNSView(_ view: WKWebView, coordinator: Handler) { coordinator.close(view) }
     }
 #else
     extension ReviewPreview: UIViewRepresentable {
         func makeUIView(context: Context) -> WKWebView { context.coordinator.make() }
         func updateUIView(_ view: WKWebView, context: Context) {}
+        static func dismantleUIView(_ view: WKWebView, coordinator: Handler) { coordinator.close(view) }
     }
 #endif

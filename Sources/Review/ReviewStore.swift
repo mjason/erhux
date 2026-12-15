@@ -68,9 +68,11 @@ struct ReviewNode: Identifiable {
     struct Entry: Decodable {
         let name: String
         let dir: Bool
+        let ignored: Bool?
     }
     let id: String
     let dir: Bool
+    var ignored = false
     var name: String { (id as NSString).lastPathComponent }
     var depth: Int { id.filter { $0 == "/" }.count }
 
@@ -158,6 +160,19 @@ final class ReviewStore {
     private(set) var tabs = [ReviewTab]()
     var currentTab: ReviewTab? { file.isEmpty ? nil : port == 0 ? ReviewTab(file) : ReviewTab(port: port) }
     private var tabModes = [ReviewTab: ReviewMode]()
+    private var scriptOverrides = [ReviewTab: Bool]()
+    var isHTML: Bool { port == 0 && ["html", "htm"].contains(ext) }
+    var scriptsEnabled: Bool {
+        get {
+            guard let currentTab else { return false }
+            return scriptOverrides[currentTab] ?? isHTML
+        }
+        set {
+            guard let currentTab else { return }
+            scriptOverrides[currentTab] = newValue
+        }
+    }
+
     // Keep the exact original for conflict detection. Clean files share the bounded read cache.
     private struct Draft {
         let original: Data
@@ -228,10 +243,13 @@ final class ReviewStore {
         children[folder] = try await Self.entries(data, folder: folder)
     }
 
-    private nonisolated static func entries(_ data: Data, folder: String) async throws -> [ReviewNode] {
+    nonisolated static func entries(_ data: Data, folder: String) async throws -> [ReviewNode] {
         let entries = try JSONDecoder().decode([ReviewNode.Entry].self, from: data)
         return ReviewNode.sorted(
-            entries.map { .init(id: folder.isEmpty ? $0.name : folder + "/" + $0.name, dir: $0.dir) })
+            entries.map {
+                .init(id: folder.isEmpty ? $0.name : folder + "/" + $0.name, dir: $0.dir,
+                      ignored: $0.ignored ?? false)
+            })
     }
 
     func toggle(_ path: String) {
@@ -403,6 +421,9 @@ final class ReviewStore {
         }
         if let current = currentTab {
             tabModes[current] = mode
+            // Only HTML uses the isolated local HTTP server. Script permission
+            // for SVG and development servers expires when leaving the tab.
+            if !isHTML { scriptOverrides[current] = nil }
             if isDirty(current) { drafts[current] = Draft(original: bytes, text: draft) }
         }
         resetDocument()
@@ -435,6 +456,7 @@ final class ReviewStore {
         tabs.removeAll { targets.contains($0) }
         for tab in targets {
             tabModes[tab] = nil
+            scriptOverrides[tab] = nil
             drafts[tab] = nil
             if tab.port == 0 { positions[tab.path] = nil }
         }
@@ -520,7 +542,7 @@ final class ReviewStore {
             cache.removeAllObjects()
             source = text
             saving = false
-            await refresh()
+            await refresh(reset: (file as NSString).lastPathComponent == ".gitignore")
         } catch { self.error = error.localizedDescription }
     }
 }

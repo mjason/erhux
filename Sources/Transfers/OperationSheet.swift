@@ -184,17 +184,21 @@ struct PreviewWebView {
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
+        Self.load(page, in: web)
+        return web
+    }
+
+    static func load(_ page: PreviewPage, in web: WKWebView) {
         let properties: [HTTPCookiePropertyKey: Any] = [
             .name: page.cookieName, .value: page.cookieValue,
             .domain: "127.0.0.1", .path: "/", .discard: "TRUE",
             HTTPCookiePropertyKey("HttpOnly"): "TRUE"
         ]
         if let cookie = HTTPCookie(properties: properties) {
-            configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak web] in
+            web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak web] in
                 web?.load(URLRequest(url: page.url, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
-        return web
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(origin: page.url) }

@@ -75,12 +75,12 @@ macOS 26 或更新版本连接支持剪贴板文件上传的 Erhu 服务端后�
 服务端可选设置 `ERHU_WORKSPACE_ROOT` 限制范围。没有原生目录信息的布局需要显式设置该目录。Erhu 0.1.11 仍要求设置此变量，升级至 0.1.12 或更新版本后即可自动识别目录，兼容 ErhuX 0.1.19。
 
 - 点击工具栏的终端图标回到当前命令行。外接键盘可用 <kbd>Control</kbd> + <kbd>`</kbd> 在终端和审阅之间切换，按 ⌘F 查找文件内文本。编辑中临时返回终端会在当前窗口内保留草稿，切换服务器或关闭窗口前请先保存。
-- 从「文件」打开源码或预览，从「更改」打开差异。每个文件占一个标签，同名文件附带目录。左右滑动标签栏或用右侧下拉菜单切换。右键或长按标签可关闭其他标签或全部关闭。Mac 可用 Control-Tab 和 Control-Shift-Tab 前后切换，用 ⌘1 至 ⌘9 跳到对应文件。文件树按目录加载，筛选用于当前展开的条目。箭头按变更块跳转，放大镜按文本查找。
+- 从「文件」打开源码或预览，从「更改」打开差异。每个文件占一个标签，同名文件附带目录。左右滑动标签栏或用右侧下拉菜单切换。右键或长按标签可关闭其他标签或全部关闭。Mac 可用 Control-Tab 和 Control-Shift-Tab 前后切换，用 ⌘1 至 ⌘9 跳到对应文件。文件树按目录加载，筛选用于当前展开的条目。支持忽略状态的服务端会通过 Git 判断哪些文件和目录应当置灰。它们仍可打开，旧服务端则按普通条目展示。箭头按变更块跳转，放大镜按文本查找。
 - 标签记住查看模式、源码和差异的滚动位置及高亮行。蓝点表示有未保存的修改，切换标签会保留草稿。关闭带蓝点的标签前会要求确认。草稿仅保留在当前窗口内，切换服务器或关闭窗口前请先保存。
 - 工作区对比 HEAD 与当前文件，另列未跟踪文件。「上次提交」比较 HEAD 的第一父提交和 HEAD。点「记录本轮起点」后再让 AI 工作，返回时查看「本轮修改」。它比较快照后的全部变化，不能区分作者。快照仅在当前审阅会话保留引用，未忽略的新文件也会写入 Git 对象库。快照操作及其比较可能较慢。
 - 默认只读，点铅笔编辑 UTF-8 文件。保存会检查原文并用同目录临时文件替换，冲突时保留草稿。文件读取限 16 MiB，编辑限 2 MiB，差异输入限 3 MiB。超过约 30 万个 UTF-16 单元以纯文本呈现。源码和差异由系统 TextKit 2 排版，Neon 提供高亮标记。源码、Git 差异和 Markdown 预览中的语言代码块统一由本机 Tree-sitter 解析。编辑时复用当前文档的语法树。差异按块分别解析旧版和新版，缺少上下文时着色可能不完整。未识别的语言使用纯文本。
-- 支持 Swift、Python、Ruby、Rust、C、C++、CUDA（.cu 和 .cuh）、Objective-C、JavaScript、TypeScript、TSX、Go、Java、C#、PHP、HTML、CSS、Scala、Lua、Bash、Markdown、YAML、TOML、SQL 和 JSON。
-- Markdown 内置目录、KaTeX、Mermaid、代码复制。HTML 在独立的非持久 WebView 内按相对路径取资源，脚本默认关闭。只在信任项目时为当前页开启脚本。自动刷新检查当前文档，单独改动样式或图片可手动刷新。
+- 支持 Swift、Python、Ruby、Rust、C、C++、CUDA（.cu 和 .cuh）、Objective-C、JavaScript、TypeScript、TSX、Go、Java、C#、PHP、HTML、CSS、Scala、Lua、Bash、Markdown、YAML、TOML、SQL、JSON 和 `.gitignore`。
+- Markdown 内置目录、KaTeX、Mermaid、代码复制。打开 HTML 文件时默认运行 JavaScript，与 `erhu-wv` 共用本机回环 HTTP 预览，以 HTML 所在目录为站点根，可读取该目录及其子目录内的数据，不允许加载外部脚本。可在「更多操作」中关闭当前页的 JavaScript，设置保留至关闭该标签。SVG 和开发服务器预览仍需手动启用脚本。自动刷新检查当前文档，单独改动样式或图片可手动刷新。
 - 可选设置服务端 `ERHU_PREVIEW_PORTS=3000,5173`，从更多菜单选择「开发服务器」。仅对允许端口执行回环地址 HTTP GET，通过 QUIC 返回页面及资源。服务端需安装 curl。不转发 Cookie、登录信息、POST、WebSocket 或 HMR。带后端 API 或需要完整浏览器环境的应用可能需要额外适配。
 
 Markdown 渲染资源随应用打包。需要重新生成时运行 `sh Scripts/ReviewWeb/build.sh`。语法包按提交锁定。部分上游包在 Xcode 解析清单时会漏编扫描器，更新版本后需运行 `python3 Scripts/sync-review-grammars.py <SourcePackages/checkouts>` 同步扫描器及许可证。依赖声明见 Resources/ReviewDependencies.txt、Resources/GrammarLicenses.txt 和 Resources/ReviewLicenses.txt。

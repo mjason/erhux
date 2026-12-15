@@ -15,8 +15,6 @@ struct ReviewView: View {
     @State private var closing = Set<ReviewTab>()
     @State private var confirmClose = false
     @State private var checkpoint = false
-    @State private var scriptTab: ReviewTab?
-    private var scripts: Bool { scriptTab != nil && scriptTab == store.currentTab }
     @State private var width: CGFloat = .infinity
     @State private var focus = false
     @State private var autoRefresh = false
@@ -118,7 +116,6 @@ struct ReviewView: View {
         .onChange(of: store.currentTab) {
             if store.currentTab == nil { sidebar = true }
             jump = nil
-            scriptTab = nil
             finding = false
             autoRefresh = false
             width = .infinity
@@ -240,9 +237,8 @@ struct ReviewView: View {
             Button("开发服务器", systemImage: "network") { askPort = true }
             if store.mode == .preview && !store.binary {
                 if store.base != "last" { Toggle("自动刷新", isOn: $autoRefresh) }
-                if !["md", "markdown"].contains(store.ext) {
-                    Toggle("允许此页面运行 JavaScript", isOn: Binding(
-                        get: { scripts }, set: { scriptTab = $0 ? store.currentTab : nil }))
+                if store.isHTML || store.port != 0 || store.ext == "svg" {
+                    Toggle("允许此页面运行 JavaScript", isOn: $store.scriptsEnabled)
                     Picker("页面宽度", selection: $width) {
                         Text("自适应").tag(CGFloat.infinity)
                         Text("手机").tag(CGFloat(390))
@@ -322,7 +318,10 @@ struct ReviewView: View {
                                     Circle().fill(.orange).frame(width: 6, height: 6)
                                 }
                             }
-                            .foregroundStyle(tint(store.changes[row.id])).padding(
+                            .foregroundStyle(tint(store.changes[row.id]))
+                            .opacity(row.ignored && store.changes[row.id] == nil && !store.directories.contains(row.id)
+                                ? (store.file == row.id ? 0.8 : 0.5) : 1)
+                            .padding(
                                 .leading, 8 + CGFloat(min(row.depth, 6)) * 14
                             ).padding(.trailing, 10)
                             .frame(height: ReviewMetrics.rowHeight).background(
@@ -423,7 +422,7 @@ struct ReviewView: View {
                     Divider()
                 }
                 if store.mode == .preview {
-                    preview.id(store.revision.uuidString + String(scripts))
+                    preview.id(store.revision.uuidString + String(store.scriptsEnabled))
                 } else {
                     ReviewEditor(store: store, jump: jump, jumpID: jumpID).id(store.revision)
                 }
@@ -474,9 +473,9 @@ struct ReviewView: View {
                 }
             #endif
         } else if width.isFinite {
-            ScrollView(.horizontal) { ReviewPreview(store: store, scripts: scripts).frame(width: width) }
+            ScrollView(.horizontal) { ReviewPreview(store: store).frame(width: width) }
         } else {
-            ReviewPreview(store: store, scripts: scripts)
+            ReviewPreview(store: store)
         }
     }
 }

@@ -41,4 +41,7 @@ for pin in json.loads(lock.read_text())['pins']:
             raise ValueError(f'Check compatibility of {name} {header}')
         destination.write_bytes(data)
     (out / (name + '.c')).write_text(f'// From {name} @ {revision}. See Scripts/sync-review-grammars.py.\n' + source)
+gitignore_license = (root / 'Packages/TreeSitterGitIgnore/LICENSE').read_text()
+notices.append("https://github.com/shunsambongi/tree-sitter-gitignore @ f4685bf11ac466dd278449bcfe5fd014e94aa504\n"
+               + gitignore_license.strip() + "\n")
 (root / 'Resources/GrammarLicenses.txt').write_text('\n'.join(notices))

@@ -4,6 +4,16 @@ import XCTest
 @testable import ErhuX
 
 final class ReviewTests: XCTestCase {
+    func testIgnoredEntriesRemainVisibleAndOldListingsStillDecode() async throws {
+        let data = Data("""
+            [{"name":"keep.csv","dir":false},{"name":"out","dir":true,"ignored":true},
+             {"name":"report.html","dir":false,"ignored":true}]
+            """.utf8)
+        let rows = try await ReviewStore.entries(data, folder: "中文")
+        XCTAssertEqual(rows.map(\.id), ["中文/out", "中文/keep.csv", "中文/report.html"])
+        XCTAssertEqual(rows.map(\.ignored), [true, false, true])
+    }
+
     @MainActor func testFileIconsUseBundledGlyphsAndMatchSourceLanguages() throws {
         for file in ["ashare_daily.rb", "Foo.RB", "Gemfile", "Rakefile"] {
             XCTAssertEqual(ReviewFileIcon.file(file).glyph, "dev-ruby")
@@ -268,6 +278,8 @@ extension ReviewTests {
             ("test.hpp", "template<typename T> class Point {};", ["template": "keyword"]),
             ("file.tsx", "function get(x: number) { return x; }", ["get": "function"]),
             ("test.go", "package main\nfunc main() {}", ["func": "keyword"]),
+            ("out/.gitignore", "# 缓存\n**/out/\n!keep.csv\n*.log\n",
+             ["# 缓存": "comment", "**": "attribute", "!": "keyword", "*.log": "property", "/": "type"]),
             ("site.json", "{\"value\":42}", ["42": "number"]),
             ("test.rb", "# 中文🙂\ndef launch; end", ["launch": "function.method"]),
         ]
@@ -354,14 +366,64 @@ extension ReviewTests {
     import WebKit
 
     extension ReviewTests {
+        @MainActor func testHTMLReportReadsLocalDataByDefaultAndSupportsStaticPreview() async throws {
+            let model = ReviewStore(remote: ReviewRemote(profile: ServerProfile(), token: Data(), root: "/tmp"))
+            model.file = "out/策略 1/report.html"
+            model.bytes = Data("""
+                <!doctype html><body>static<script>
+                document.body.dataset.state = 'started';
+                Promise.all([fetch('/metrics.json').then(r => r.json()),
+                             fetch('./月度收益.csv').then(r => r.text())])
+                .then(([m, csv]) => document.body.dataset.state = m.title + csv)
+                .catch(e => document.body.dataset.state = String(e));
+                </script>
+                """.utf8)
+            for scripts in [true, false] {
+                if !scripts { model.scriptsEnabled = false }
+                let handler = ReviewPreview.Handler(store: model) { path in
+                    XCTAssertTrue(scripts)
+                    switch path {
+                    case "out/策略 1/metrics.json": return Data(#"{"title":"收益"}"#.utf8)
+                    case "out/策略 1/月度收益.csv": return Data("12".utf8)
+                    case "out/策略 1/missing.js": throw ErhuError.invalidFrame
+                    default: XCTFail("Unexpected path: \(path)"); throw ErhuError.invalidFrame
+                    }
+                }
+                let web = handler.make()
+                defer { handler.close(web) }
+                var state = ""
+                for _ in 0..<60 {
+                    try await Task.sleep(for: .milliseconds(50))
+                    guard !web.isLoading, web.url?.scheme == (scripts ? "http" : "review") else { continue }
+                    state = try await web.evaluateJavaScript("document.body.dataset.state || 'static'") as? String ?? ""
+                    if state != "started" { break }
+                }
+                XCTAssertEqual(state, scripts ? "收益12" : "static")
+                if scripts {
+                    XCTAssertEqual(web.url?.host, "127.0.0.1")
+                    XCTAssertEqual(web.url?.path, "/report.html")
+                    let cookie = try await web.evaluateJavaScript("document.cookie")
+                    XCTAssertEqual(cookie as? String, "")
+                    let status = try await web.callAsyncJavaScript(
+                        "return (await fetch('/metrics.json', {method: 'HEAD'})).status",
+                        arguments: [:], in: nil, contentWorld: .page)
+                    XCTAssertEqual(status as? Int, 200)
+                    let missing = try await web.callAsyncJavaScript(
+                        "return (await fetch('../missing.js')).status",
+                        arguments: [:], in: nil, contentWorld: .page)
+                    XCTAssertEqual(missing as? Int, 404)
+                }
+            }
+        }
+
         @MainActor func testMarkdownPreviewRendersTreeSitterColors() async throws {
             let model = ReviewStore(remote: ReviewRemote(profile: ServerProfile(), token: Data(), root: "/tmp"))
             model.file = "sample.md"
             let code = "def run(x):\n    return x < 3  # 🙂\n"
             model.bytes = Data(("```python\n" + code + "```\n").utf8)
-            let handler = ReviewPreview.Handler(store: model, scripts: false)
+            let handler = ReviewPreview.Handler(store: model)
             let web = handler.make()
-            defer { web.stopLoading() }
+            defer { handler.close(web) }
             for _ in 0..<100 {
                 try await Task.sleep(for: .milliseconds(100))
                 if let highlighted = try? await web.evaluateJavaScript(
@@ -386,6 +448,32 @@ final class ReviewTabTests: XCTestCase {
             store.cache.setObject(Data(file.utf8) as NSData, forKey: ("read:" + file) as NSString)
         }
         return store
+    }
+
+    func testHTMLScriptSettingIsScopedToTheOpenTab() async {
+        let files = ["out/report.html", "other.HTM", "chart.svg", "notes.md"]
+        let store = workspace(files)
+        store.open(files[0], preferDiff: false)
+        await store.pending?.value
+        XCTAssertEqual(store.mode, .preview)
+        XCTAssertTrue(store.scriptsEnabled)
+        store.scriptsEnabled = false
+        store.open(files[1], preferDiff: false)
+        XCTAssertTrue(store.scriptsEnabled)
+        store.select(ReviewTab(files[0]))
+        XCTAssertFalse(store.scriptsEnabled)
+        store.close([ReviewTab(files[0])])
+        store.open(files[0], preferDiff: false)
+        XCTAssertTrue(store.scriptsEnabled)
+        store.open(files[2], preferDiff: false)
+        XCTAssertFalse(store.scriptsEnabled)
+        store.scriptsEnabled = true
+        store.open(files[3], preferDiff: false)
+        XCTAssertFalse(store.scriptsEnabled)
+        store.select(ReviewTab(files[2]))
+        XCTAssertFalse(store.scriptsEnabled)
+        store.dev(5173)
+        XCTAssertFalse(store.scriptsEnabled)
     }
 
     func testOpenSwitchAndCloseInOrder() async {

@@ -17,6 +17,8 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 packages:
+  TreeSitterGitIgnore:
+    path: Packages/TreeSitterGitIgnore
   Neon:
     url: https://github.com/ChimeHQ/Neon
     revision: 38cf4a6a05a6aa1e038b65a16f773c77d4145efc
@@ -151,6 +153,7 @@ targetTemplates:
         product: TreeSitterScala
       - package: tree-sitter-sql
         product: TreeSitterSql
+      - package: TreeSitterGitIgnore
 targets:
   ErhuX-macOS:
     templates: [ReviewGrammars]

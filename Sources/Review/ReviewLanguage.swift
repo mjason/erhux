@@ -6,6 +6,7 @@ import TreeSitterCPP
 import TreeSitterCSS
 import TreeSitterCSharp
 import TreeSitterCUDA
+import TreeSitterGitIgnore
 import TreeSitterGo
 import TreeSitterHTML
 import TreeSitterJSON
@@ -28,7 +29,7 @@ import TreeSitterYAML
 
 enum ReviewLanguage: CaseIterable, Sendable {
     case swift, c, cpp, cuda, objc, python, ruby, rust, javascript, typescript, tsx, go, java, cSharp, php, html,
-        css, scala, lua, bash, markdown, yaml, toml, sql, json
+        css, scala, lua, bash, markdown, yaml, toml, sql, json, gitignore
 
     static func detect(file: String, text: String) -> Self? {
         let name = (file as NSString).lastPathComponent
@@ -48,6 +49,7 @@ enum ReviewLanguage: CaseIterable, Sendable {
 
     static func named(_ name: String) -> Self? {
         switch name.lowercased() {
+        case "gitignore", "gitignore_global", "ignore": .gitignore
         case "swift": .swift
         case "c", "h": .c
         case "cpp", "cc", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl", "cxx", "tpp": .cpp
@@ -80,6 +82,7 @@ enum ReviewLanguage: CaseIterable, Sendable {
 
     private var grammar: (language: Language, module: String) {
         switch self {
+        case .gitignore: (Language(tree_sitter_gitignore()), "TreeSitterGitIgnore")
         case .swift: (Language(tree_sitter_swift()), "TreeSitterSwift")
         case .c: (Language(tree_sitter_c()), "TreeSitterC")
         case .cpp: (Language(tree_sitter_cpp()), "TreeSitterCPP")
@@ -119,7 +122,9 @@ enum ReviewLanguage: CaseIterable, Sendable {
 
     private func querySource() throws -> String {
         let url: URL?
-        if self == .swift {
+        if self == .gitignore {
+            url = Bundle.main.url(forResource: "GitIgnoreReview", withExtension: "scm")
+        } else if self == .swift {
             url = Bundle.main.url(forResource: "SwiftReview", withExtension: "scm")
         } else {
             let module = self == .tsx ? "TreeSitterTypeScript" : grammar.module
