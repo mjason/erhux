@@ -13,6 +13,61 @@ enum ReviewMetrics {
     static let accent = WorkspaceTheme.accent
 }
 
+extension View {
+    @ViewBuilder
+    func reviewPathMenu<Actions: View>(
+        _ path: String?, project: ReviewStore.Project?, directory: Bool = false,
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
+    ) -> some View {
+        if let path {
+            let name = (path as NSString).lastPathComponent
+            contextMenu {
+                Section {
+                    Button(directory ? "复制目录名" : "复制文件名", systemImage: "doc.on.doc") {
+                        TerminalSession.copyText(name)
+                    }
+                    if name != path {
+                        Button("复制相对路径", systemImage: "folder") {
+                            TerminalSession.copyText(path)
+                        }
+                    }
+                    if let project {
+                        Button("复制绝对路径", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                            TerminalSession.copyText(project.absolutePath(for: path))
+                        }
+                    }
+                }
+                actions()
+            } preview: {
+                HStack(alignment: .top, spacing: 10) {
+                    if directory {
+                        ReviewFileIcon.folder(expanded: false)
+                    } else {
+                        ReviewFileIcon.file(name)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        // Prefer wrapping between identifier components, keeping suffixes like 0955.rb intact.
+                        Text(verbatim: name.replacingOccurrences(of: "_", with: "_\u{200B}"))
+                            .font(.callout.weight(.semibold))
+                            .accessibilityLabel(Text(verbatim: name))
+                        if name != path {
+                            Text(verbatim: (path as NSString).deletingLastPathComponent)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .frame(width: 360, alignment: .leading)
+            }
+        } else {
+            contextMenu(menuItems: actions)
+        }
+    }
+}
+
 struct ReviewSwitchItem: ToolbarContent {
     let reviewing: Bool
     var disabled = false

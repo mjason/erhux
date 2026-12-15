@@ -330,6 +330,8 @@ struct ReviewView: View {
                             )
                             .contentShape(Rectangle())
                         }
+                        .help(row.id)
+                        .reviewPathMenu(row.id, project: store.project, directory: row.dir)
                     }
                     if !filter.isEmpty && !store.visible.contains(where: {$0.id.localizedCaseInsensitiveContains(filter)}) {
                         Text("没有匹配的文件").foregroundStyle(.secondary).padding()

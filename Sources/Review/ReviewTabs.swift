@@ -19,7 +19,7 @@ struct ReviewTabs: View {
                                 selected: store.currentTab == tab, dirty: store.isDirty(tab),
                                 select: { select(tab) }, close: { close([tab]) }
                             )
-                            .contextMenu {
+                            .reviewPathMenu(tab.port == 0 ? tab.path : nil, project: store.project) {
                                 Button("关闭标签", systemImage: "xmark") { close([tab]) }
                                 if store.tabs.count > 1 {
                                     Button("关闭其他标签", systemImage: "rectangle.stack.minus") {

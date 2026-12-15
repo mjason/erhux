@@ -47,6 +47,15 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(store.remote.root, "/project")
     }
 
+    func testAbsoluteReviewPathsUseRemoteRootAndPreserveFileNames() {
+        let project = ReviewStore.Project(root: "/home/mj/项目 A", branch: "main", git: true)
+        XCTAssertEqual(project.absolutePath(for: ".gitignore"), "/home/mj/项目 A/.gitignore")
+        XCTAssertEqual(project.absolutePath(for: "strategies"), "/home/mj/项目 A/strategies")
+        XCTAssertEqual(project.absolutePath(for: "out/年度 收益_#1%.csv"), "/home/mj/项目 A/out/年度 收益_#1%.csv")
+        let root = ReviewStore.Project(root: "/", branch: "", git: false)
+        XCTAssertEqual(root.absolutePath(for: "srv/report.html"), "/srv/report.html")
+    }
+
     func testRenameAndNonASCIIPaths() {
         let data = Data("M\0src/协议.swift\0R097\0old name\0新文件\0U\0x\ny\0".utf8)
         let result = ReviewStore.status(data)

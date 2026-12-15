@@ -126,6 +126,10 @@ final class ReviewStore {
     struct Project: Decodable {
         let root, branch: String
         let git: Bool
+
+        func absolutePath(for relativePath: String) -> String {
+            root + (root.hasSuffix("/") ? "" : "/") + relativePath
+        }
     }
     var remote: ReviewRemote
     var project: Project?
