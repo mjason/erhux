@@ -6,8 +6,10 @@ struct ReviewRemote: Sendable {
     let profile: ServerProfile
     let token: Data
     var root: String
+    var client: String? = nil
 
     struct Request: Encodable {
+        let client: String?
         let op, cwd, path, base, previous: String
         let original: Int
         let port: UInt16
@@ -19,7 +21,7 @@ struct ReviewRemote: Sendable {
     ) async throws -> Data {
         guard #available(macOS 26, iOS 26, *) else { throw ErhuError.server("代码审阅需要系统 26 或更新版本") }
         let request = Request(
-            op: op, cwd: root, path: path, base: base, previous: previous, original: original.count,
+            client: client, op: op, cwd: root, path: path, base: base, previous: previous, original: original.count,
             port: port)
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
@@ -285,7 +287,11 @@ final class ReviewStore {
             }
         } catch {
             guard token == epoch else { return }
-            self.error = error.localizedDescription + (project == nil ? "。请检查服务端工作区支持及目录设置。" : "")
+            if case ErhuError.server("服务端未设置 ERHU_WORKSPACE_ROOT") = error {
+                self.error = "请升级 Erhu 服务端以自动使用当前终端目录。旧版需设置 ERHU_WORKSPACE_ROOT。"
+            } else {
+                self.error = error.localizedDescription
+            }
         }
     }
 

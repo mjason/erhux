@@ -37,7 +37,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     var state = State.idle
     var reviewPath: String?
     var reviewRemote: ReviewRemote? {
-        connection?.reviewRemote(directory: nativeStatus?.activeDirectory ?? "")
+        connection?.reviewRemote(directory: nativeStatus?.activeDirectory ?? "", client: clientName)
     }
     var renderer = ""
     private(set) var takingOver = false

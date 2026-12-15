@@ -4,6 +4,20 @@ import XCTest
 @testable import ErhuX
 
 final class ReviewTests: XCTestCase {
+    @MainActor func testReviewKeepsPaneDirectoryWhenResolvingRepositoryRoot() {
+        let connection = ErhuConnection(
+            profile: ServerProfile(), token: Data(),
+            request: .terminal(name: "main", grid: TerminalGrid(columns: 100, rows: 40))
+        ) { _ in }
+        let remote = connection.reviewRemote(directory: "/project/src", client: "client-2")
+        let store = ReviewStore(remote: remote)
+        store.remote.root = "/project"
+        XCTAssertEqual(store.initialDirectory, "/project/src")
+        XCTAssertEqual(store.remote.client, "client-2")
+        store.remote.client = "client-3"
+        XCTAssertEqual(store.remote.root, "/project")
+    }
+
     func testRenameAndNonASCIIPaths() {
         let data = Data("M\0src/协议.swift\0R097\0old name\0新文件\0U\0x\ny\0".utf8)
         let result = ReviewStore.status(data)

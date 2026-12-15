@@ -37,8 +37,8 @@ final class ErhuConnection: @unchecked Sendable {
     }
     private let request: Request
     private let token: Data
-    func reviewRemote(directory: String) -> ReviewRemote {
-        ReviewRemote(profile: profile, token: token, root: directory)
+    func reviewRemote(directory: String, client: String) -> ReviewRemote {
+        ReviewRemote(profile: profile, token: token, root: directory, client: client)
     }
 
     private let report: @Sendable (Event) -> Void

@@ -76,6 +76,9 @@ struct WorkspaceView: View {
         if review?.remote.profile != remote.profile || (review?.editing != true && review?.initialDirectory != remote.root)
             || review?.remote.token != remote.token {
             review = ReviewStore(remote: remote)
+        } else {
+            // Reconnects assign a new terminal ID. Keep the original project and any unsaved draft.
+            review?.remote.client = remote.client
         }
         #if os(macOS)
         session.terminal.window?.makeFirstResponder(nil)
