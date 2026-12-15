@@ -10,6 +10,8 @@ enum ErhuError: LocalizedError {
     case disconnected
     case timeout
     case takenOver
+    case sessionBusy
+    case resumeExpired
     case nativeStatusLost
     case server(String)
 
@@ -24,6 +26,8 @@ enum ErhuError: LocalizedError {
         case .disconnected: "远端连接已关闭。"
         case .timeout: "连接超时。请检查服务器地址、UDP 端口和本地网络权限。"
         case .takenOver: "会话已被另一台设备接管。可手动重新连接。"
+        case .sessionBusy: "其他窗口或设备正在使用此会话。重新连接将共享终端，可能改变对方的显示尺寸。"
+        case .resumeExpired: "会话已被接管或恢复凭据已失效，请手动重新连接。"
         case .nativeStatusLost: "原生状态栏连接已中断，请重新连接。"
         case .server(let message): message
         }
@@ -40,6 +44,7 @@ struct ErhuFrame: Sendable {
         case clipboardUpload = 25
         case clipboardFileUpload = 26
         case workspace = 32
+        case resume = 33
         case attachWithCapabilities = 27, readyWithCapabilities, statusSnapshot, selectTab, statusResult
     }
 
@@ -61,11 +66,23 @@ struct ErhuFrame: Sendable {
         return Self(kind: inputMethod ? .attachWithInputMethod : .attach, payload: payload)
     }
 
-    static func attach(token: Data, size: TerminalGrid, name: String, capabilities: ErhuCapabilities) -> Self {
+    static func attach(token: Data, size: TerminalGrid, name: String, capabilities: ErhuCapabilities,
+                       resumeID: Data? = nil) -> Self {
         var mask = capabilities.rawValue.bigEndian
         var payload = withUnsafeBytes(of: &mask) { Data($0) }
+        if let resumeID { payload.append(resumeID) }
         payload.append(attach(token: token, size: size, name: name).payload)
-        return Self(kind: .attachWithCapabilities, payload: payload)
+        return Self(kind: resumeID == nil ? .attachWithCapabilities : .resume, payload: payload)
+    }
+
+    func readyFields() throws -> (enabled: ErhuCapabilities, resumeID: Data?, name: Data) {
+        guard kind == .readyWithCapabilities, payload.count > 4 else { throw ErhuError.invalidFrame }
+        let bits = payload.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let enabled = ErhuCapabilities(rawValue: bits)
+        let body = payload.dropFirst(4)
+        guard enabled.contains(.sessionResume) else { return (enabled, nil, body) }
+        guard body.count > 16 else { throw ErhuError.invalidFrame }
+        return (enabled, Data(body.prefix(16)), body.dropFirst(16))
     }
 
     static func takeover(id: UInt32, grid: TerminalGrid) -> Self {

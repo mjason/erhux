@@ -5,6 +5,7 @@ struct ErhuCapabilities: OptionSet, Sendable {
 
     static let nativeStatus = Self(rawValue: 1 << 0)
     static let inputMethod = Self(rawValue: 1 << 1)
+    static let sessionResume = Self(rawValue: 1 << 2)
 }
 
 struct NativeStatusSnapshot: Equatable, Sendable {

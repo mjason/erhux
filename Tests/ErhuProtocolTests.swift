@@ -1,10 +1,81 @@
 import XCTest
+import Network
 #if os(macOS)
 import AppKit
 #endif
 @testable import ErhuX
 
 final class ErhuProtocolTests: XCTestCase {
+    func testSuspendedConnectionWaitsForActiveSceneAndHandlesDelayedFailures() {
+        var resume = TerminalResume()
+        let now = ContinuousClock.now
+        XCTAssertFalse(resume.canRecover(ErhuError.timeout, now: now))
+        resume.setActive(false, now: now)
+        XCTAssertTrue(resume.canRecover(ErhuError.disconnected))
+        XCTAssertNil(resume.nextDelay)
+        resume.setActive(true, now: now)
+        XCTAssertEqual(resume.nextDelay, 0)
+        XCTAssertTrue(resume.canRecover(NWError.posix(.ECONNRESET), now: now + .seconds(31)))
+        XCTAssertFalse(resume.canRecover(ErhuError.timeout, now: now + .seconds(41)))
+    }
+
+    func testResumeBackoffOnlyCountsStartedAttempts() {
+        var resume = TerminalResume()
+        for delay in [0, 1, 2, 4, 8] {
+            resume.setActive(false)
+            XCTAssertNil(resume.nextDelay)
+            resume.setActive(true)
+            XCTAssertTrue(resume.canRecover(ErhuError.nativeStatusLost))
+            XCTAssertEqual(resume.nextDelay, delay)
+            resume.startedAttempt()
+        }
+        XCTAssertFalse(resume.canRecover(ErhuError.timeout))
+        XCTAssertNil(resume.nextDelay)
+        resume.reset()
+        XCTAssertFalse(resume.canRecover(ErhuError.disconnected))
+        XCTAssertEqual(resume.nextDelay, 0)
+    }
+
+    func testResumeNeverReattachesAfterTakeoverOrAuthenticationFailure() {
+        var resume = TerminalResume()
+        resume.setActive(false)
+        XCTAssertFalse(resume.canRecover(ErhuError.takenOver))
+        XCTAssertFalse(resume.canRecover(ErhuError.sessionBusy))
+        XCTAssertFalse(resume.canRecover(ErhuError.resumeExpired))
+        XCTAssertFalse(resume.canRecover(ErhuError.server("attach rejected")))
+        XCTAssertFalse(resume.canRecover(ErhuError.invalidFrame))
+        XCTAssertFalse(resume.canRecover(NWError.tls(-9807)))
+    }
+
+    func testConditionalResumeIsDistinctFromManualAttach() throws {
+        let token = Data(repeating: 42, count: 32)
+        let grid = TerminalGrid(columns: 80, rows: 24)
+        let id = Data(0..<16)
+        let normal = ErhuFrame.attach(token: token, size: grid, name: "work")
+        let request = ErhuFrame.attach(token: token, size: grid, name: "work",
+                                       capabilities: [.nativeStatus, .sessionResume], resumeID: id)
+        XCTAssertEqual(request.kind.rawValue, 33)
+        XCTAssertEqual(request.payload, Data([0, 0, 0, 5]) + id + normal.payload)
+        let name = Data("client-7".utf8)
+        let ready = ErhuFrame(kind: .readyWithCapabilities, payload: Data([0, 0, 0, 5]) + id + name)
+        let fields = try ready.readyFields()
+        XCTAssertEqual(fields.resumeID, id)
+        XCTAssertEqual(fields.name, name)
+        let legacy = ErhuFrame(kind: .readyWithCapabilities, payload: Data([0, 0, 0, 1]) + name)
+        XCTAssertNil(try legacy.readyFields().resumeID)
+        XCTAssertEqual(try legacy.readyFields().name, name)
+        XCTAssertThrowsError(try ErhuFrame(kind: .readyWithCapabilities, payload: Data([0, 0, 0, 4]) + id).readyFields())
+    }
+
+    func testSceneResumeStateContainsOnlyWindowIdentifiers() throws {
+        let window = TerminalResume.Window(serverID: UUID(), session: "build", tab: 3,
+                                           resumeID: Data(repeating: 7, count: 16))
+        let data = try JSONEncoder().encode(window)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["serverID", "session", "tab", "resumeID"])
+        XCTAssertEqual(try JSONDecoder().decode(TerminalResume.Window.self, from: data), window)
+    }
+
     func testDecoderHandlesEverySplitBetweenTwoFrames() throws {
         let first = ErhuFrame(kind: .output, payload: Data([0, 127, 255]))
         let second = ErhuFrame(kind: .detach)

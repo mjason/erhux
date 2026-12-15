@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import SwiftTerm
 #if os(macOS)
@@ -6,6 +7,52 @@ import AppKit
 #else
 import UIKit
 #endif
+
+// A suspended QUIC connection may report its failure only after the scene
+// becomes active again. Allow one server idle timeout plus one heartbeat.
+struct TerminalResume {
+    // State belongs to a single scene. The access token stays in Keychain.
+    struct Window: Codable, Equatable {
+        let serverID: UUID
+        let session: String
+        let tab: UInt64?
+        let resumeID: Data?
+    }
+
+    private(set) var active = true
+    private var deadline: ContinuousClock.Instant?
+    private var attempts = 0
+    private static let delays = [0, 1, 2, 4, 8]
+
+    mutating func setActive(_ value: Bool, now: ContinuousClock.Instant = .now) {
+        guard active != value else { return }
+        active = value
+        deadline = value ? now.advanced(by: .seconds(40)) : nil
+    }
+
+    mutating func reset() {
+        attempts = 0
+        deadline = nil
+    }
+
+    func canRecover(_ error: Error, now: ContinuousClock.Instant = .now) -> Bool {
+        guard attempts < Self.delays.count,
+              !active || attempts > 0 || deadline.map({ now < $0 }) == true else { return false }
+        switch error {
+        case ErhuError.timeout, ErhuError.nativeStatusLost, ErhuError.disconnected: return true
+        case NWError.tls: return false
+        case is NWError: return true
+        default: return false
+        }
+    }
+
+    var nextDelay: Int? {
+        guard active, attempts < Self.delays.count else { return nil }
+        return Self.delays[attempts]
+    }
+
+    mutating func startedAttempt() { attempts += 1 }
+}
 
 @MainActor
 @Observable
@@ -52,7 +99,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     var tabSelectionError: String?
     private var showingScrollback = false
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
-    private var connection: ErhuConnection?
+    @ObservationIgnored private var connection: ErhuConnection?
     private var connectionID = UUID()
     private var grid = TerminalGrid(columns: 80, rows: 24)
     private var closing = false
@@ -61,11 +108,94 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private var attachmentPasteTask: Task<Void, Never>?
     private var failedUploads: [ClipboardUpload] = []
 
-    var statusLabel: String { takeoverNotice ?? state.label }
+    var statusLabel: String {
+        #if os(iOS)
+        if recovering { return "正在恢复连接" }
+        #endif
+        return takeoverNotice ?? state.label
+    }
     var isUploadingAttachment: Bool { attachmentPasteTask != nil }
     var canRetryPaste: Bool { !failedUploads.isEmpty }
 
     #if os(iOS)
+    @ObservationIgnored private var resume = TerminalResume()
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    private(set) var recovering = false
+    // Stable across transport reconnects for this window, separate from
+    // the per-connection name used by file operations.
+    private var resumeID: Data?
+    private var lastSession: String?
+    private var lastTab: UInt64?
+    private var restoreTab = false
+
+    deinit {
+        retry?.cancel()
+        connection?.disconnect()
+    }
+
+    func windowState(serverID: UUID?) -> TerminalResume.Window? {
+        guard let serverID, profile != nil else { return nil }
+        return .init(serverID: serverID, session: lastSession ?? name, tab: lastTab, resumeID: resumeID)
+    }
+
+    func restoreWindow(_ window: TerminalResume.Window, profile: ServerProfile) {
+        self.profile = profile
+        lastSession = window.session
+        lastTab = window.tab
+        guard let id = window.resumeID, id.count == 16 else {
+            state = .failed("请手动重新连接此会话。")
+            return
+        }
+        resumeID = id
+        recovering = true
+        state = .connecting
+        scheduleRecovery()
+    }
+
+    func sceneActive(_ active: Bool) {
+        guard !closing, resume.active != active else { return }
+        resume.setActive(active)
+        if !active {
+            retry?.cancel()
+            retry = nil
+        } else if state == .attached {
+            // Refresh the existing transport without sending keystrokes.
+            connection?.resize(grid)
+            terminal.requestRedraw()
+        } else if recovering && connection == nil {
+            scheduleRecovery()
+        }
+    }
+
+    private func cancelRecovery() {
+        retry?.cancel()
+        retry = nil
+        recovering = false
+        resumeID = nil
+        restoreTab = false
+        resume.reset()
+    }
+
+    private func scheduleRecovery() {
+        guard retry == nil, let delay = resume.nextDelay, let profile, let resumeID else { return }
+        let id = connectionID
+        retry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled, self.connectionID == id, self.recovering,
+                  self.resume.active, !self.closing else { return }
+            self.retry = nil
+            self.resume.startedAttempt()
+            do {
+                guard let token = try profile.token() else { throw ErhuError.invalidToken }
+                self.attach(profile: profile, token: token, sessionName: self.lastSession ?? self.name,
+                            resumeID: resumeID)
+            } catch {
+                self.cancelRecovery()
+                self.state = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     private(set) var selectingText = false
 
     func copyOrSelect() {
@@ -107,6 +237,21 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func connect(profile: ServerProfile, token: Data) {
+        var sessionName = name
+        #if os(iOS)
+        // Manual confirmation joins the same session, even after a switch
+        // inside Zellij. It does not take over or detach other clients.
+        if case .failed = state, self.profile == profile, let lastSession {
+            sessionName = lastSession
+        }
+        cancelRecovery()
+        lastSession = sessionName
+        lastTab = nil
+        #endif
+        attach(profile: profile, token: token, sessionName: sessionName)
+    }
+
+    private func attach(profile: ServerProfile, token: Data, sessionName: String, resumeID: Data? = nil) {
         cancelAttachmentPaste()
         #if os(macOS)
         terminal.resetSPCInputSource()
@@ -117,9 +262,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection?.disconnect()
         connectionID = UUID()
         let currentID = connectionID
-        let feedSender = terminal.feedSender
-        // Finish any in-flight output from the old connection before resetting the parser.
-        outputQueue.sync { feedSender.feed(text: "\u{1b}c") }
+        if resumeID == nil { resetParser() }
         self.profile = profile
         state = .connecting
         resetNativeStatus()
@@ -127,8 +270,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         let screen = terminal.terminalDimensions
         grid = TerminalGrid(columns: screen.cols, rows: screen.rows)
         let connection = ErhuConnection(profile: profile, token: token,
-                                        request: .terminal(name: name == "main" ? "" : name, grid: grid),
-                                        inputMethod: inputMethod) { [weak self] event in
+                                        request: .terminal(name: sessionName == "main" ? "" : sessionName, grid: grid),
+                                        inputMethod: inputMethod, resumeID: resumeID) { [weak self] event in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == currentID else {
                     if case .output(_, let consumed) = event { consumed() }
@@ -139,6 +282,11 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         }
         self.connection = connection
         connection.start()
+    }
+
+    private func resetParser() {
+        let feedSender = terminal.feedSender
+        outputQueue.sync { feedSender.feed(text: "\u{1b}c") }
     }
 
     func selectTab(_ tabID: UInt64, epoch: UInt64) {
@@ -182,6 +330,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func disconnect() {
         cancelAttachmentPaste()
+        #if os(iOS)
+        cancelRecovery()
+        if connection == nil { state = .idle; return }
+        #endif
         #if os(macOS)
         terminal.resetSPCInputSource()
         #endif
@@ -191,6 +343,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func close() {
+        #if os(iOS)
+        cancelRecovery()
+        #endif
         guard connection != nil else { return }
         closing = true
         detachLifetime = self
@@ -199,8 +354,16 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     private func handle(_ event: ErhuConnection.Event) {
         switch event {
-        case .attached(let name):
+        case .attached(let name, let resumeID):
             if state != .disconnecting {
+                #if os(iOS)
+                // Leave the existing terminal visible until admission succeeds.
+                if recovering { resetParser() }
+                self.resumeID = resumeID
+                restoreTab = recovering
+                recovering = false
+                resume.reset()
+                #endif
                 clientName = name
                 state = .attached
                 connection?.resize(grid)
@@ -218,6 +381,17 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 cancelAttachmentPaste()
             }
             nativeStatus = snapshot
+            #if os(iOS)
+            if let snapshot, !snapshot.session.isEmpty {
+                if restoreTab, snapshot.session == lastSession, let lastTab,
+                   snapshot.activeTabID != lastTab, snapshot.tabs.contains(where: { $0.id == lastTab }) {
+                    selectTab(lastTab, epoch: snapshot.version.epoch)
+                }
+                restoreTab = false
+                lastSession = snapshot.session
+                lastTab = snapshot.activeTabID
+            }
+            #endif
         case .selectingTab(let tabID):
             selectingTabID = tabID
         case .tabSelectionFailed(let message):
@@ -239,6 +413,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             if state == .attached, !closing { operations.append(operation) }
             else { operation.reject() }
         case .closed(let code):
+            #if os(iOS)
+            cancelRecovery()
+            #endif
             switch code {
             case 0 where state == .disconnecting:
                 state = .idle
@@ -249,6 +426,16 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             }
             finish()
         case .failed(let error):
+            #if os(iOS)
+            if !closing, state != .disconnecting, resumeID != nil, resume.canRecover(error) {
+                finish()
+                recovering = true
+                state = .connecting
+                scheduleRecovery()
+                return
+            }
+            cancelRecovery()
+            #endif
             state = .failed(error.localizedDescription)
             finish()
         case .sessions:

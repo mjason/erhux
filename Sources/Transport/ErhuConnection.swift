@@ -10,7 +10,7 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     enum Event {
-        case attached(client: String)
+        case attached(client: String, resumeID: Data?)
         case output(Data, consumed: @Sendable () -> Void)
         case inputMethod(InputMethodEvent)
         case nativeStatus(NativeStatusSnapshot?)
@@ -53,6 +53,9 @@ final class ErhuConnection: @unchecked Sendable {
     private var ended = false
     private var negotiatesInputMethod: Bool
     private var requestsNativeStatus: Bool
+    private var requestsResume = false
+    private let resumeID: Data?
+    private var usesCapabilities: Bool { requestsNativeStatus || requestsResume }
     private var nativeStatusEnabled = false
     private var statusChannelClosed = false
     private var statusWriter: AsyncStream<ErhuFrame>.Continuation?
@@ -61,9 +64,13 @@ final class ErhuConnection: @unchecked Sendable {
     private var pendingTabRequest: UInt32?
     private var sawAttachResponse = false
 
-    init(profile: ServerProfile, token: Data, request: Request, inputMethod: Bool = false,
+    init(profile: ServerProfile, token: Data, request: Request, inputMethod: Bool = false, resumeID: Data? = nil,
          report: @escaping @Sendable (Event) -> Void) {
         self.request = request
+        self.resumeID = resumeID
+        #if os(iOS)
+        if case .terminal = request { requestsResume = true }
+        #endif
         self.token = token
         self.report = report
 
@@ -89,6 +96,17 @@ final class ErhuConnection: @unchecked Sendable {
         } else {
             startStream()
         }
+    }
+
+    private func terminalAttach(name: String, grid: TerminalGrid) -> ErhuFrame {
+        guard usesCapabilities || resumeID != nil else {
+            return .attach(token: token, size: grid, name: name, inputMethod: negotiatesInputMethod)
+        }
+        var capabilities: ErhuCapabilities = []
+        if requestsNativeStatus { capabilities.insert(.nativeStatus) }
+        if requestsResume || resumeID != nil { capabilities.insert(.sessionResume) }
+        if negotiatesInputMethod { capabilities.insert(.inputMethod) }
+        return .attach(token: token, size: grid, name: name, capabilities: capabilities, resumeID: resumeID)
     }
 
     func sendInput(_ bytes: Data) {
@@ -183,7 +201,7 @@ final class ErhuConnection: @unchecked Sendable {
                 }
                 switch self.request {
                 case .terminal(let name, let grid):
-                    self.send(.attach(token: self.token, size: grid, name: name, inputMethod: self.negotiatesInputMethod))
+                    self.send(self.terminalAttach(name: name, grid: grid))
                 case .sessions: self.send(ErhuFrame(kind: .listSessions, payload: self.token), finish: true)
                 }
                 self.receive()
@@ -268,9 +286,8 @@ final class ErhuConnection: @unchecked Sendable {
         let (writes, writer) = AsyncStream<TunnelWrite>.makeStream()
         outbound = writer
         let profile = self.profile
-        let token = self.token
-        let request = self.request
-        let inputMethod = negotiatesInputMethod
+        guard case .terminal(let name, let grid) = request else { return }
+        let attach = terminalAttach(name: name, grid: grid)
         let nativeStatus = requestsNativeStatus
         let onOffer: @Sendable (RemoteOperation) -> Void = { [weak self] operation in
             guard let self else { operation.reject(); return }
@@ -308,12 +325,6 @@ final class ErhuConnection: @unchecked Sendable {
                     }
                     let stream = try await tunnel.openStream()
                     tunnel.keepalive = .seconds(10)
-                    guard case .terminal(let name, let grid) = request else { throw ErhuError.unexpectedFrame }
-                    var capabilities: ErhuCapabilities = .nativeStatus
-                    if inputMethod { capabilities.insert(.inputMethod) }
-                    let attach: ErhuFrame = nativeStatus
-                        ? .attach(token: token, size: grid, name: name, capabilities: capabilities)
-                        : .attach(token: token, size: grid, name: name, inputMethod: inputMethod)
                     startedAttach = true
                     try await stream.send(attach.encoded)
                     tasks.addTask {
@@ -366,11 +377,15 @@ final class ErhuConnection: @unchecked Sendable {
     private func attachmentStreamEnded(error: Error = ErhuError.disconnected) {
         guard !ended else { return }
         // Older servers close the stream on an unknown attach frame, before replying.
-        guard !attached, !sawAttachResponse, requestsNativeStatus || negotiatesInputMethod else {
+        // A resume must never fall back to an unconditional attachment.
+        guard resumeID == nil, !attached, !sawAttachResponse, usesCapabilities || negotiatesInputMethod else {
             end(.failed(nativeStatusEnabled && !detaching ? ErhuError.nativeStatusLost : error))
             return
         }
-        if requestsNativeStatus { requestsNativeStatus = false }
+        if usesCapabilities {
+            requestsNativeStatus = false
+            requestsResume = false
+        }
         else { negotiatesInputMethod = false }
         clearStatusChannel()
         let oldStream = stream
@@ -547,21 +562,25 @@ final class ErhuConnection: @unchecked Sendable {
     private func handle(_ frame: ErhuFrame) throws {
         sawAttachResponse = true
         if frame.kind == .error {
-            throw ErhuError.server(String(decoding: frame.payload, as: UTF8.self))
+            let message = String(decoding: frame.payload, as: UTF8.self)
+            if !attached, resumeID != nil {
+                if message == "session_busy" { throw ErhuError.sessionBusy }
+                if message == "resume_expired" { throw ErhuError.resumeExpired }
+            }
+            throw ErhuError.server(message)
         }
         switch (request, frame.kind) {
         case (.sessions, .sessionList):
             end(.sessions(try JSONDecoder().decode(SessionList.self, from: frame.payload)))
-        case (.terminal, .ready) where !attached && !requestsNativeStatus:
+        case (.terminal, .ready) where !attached && !usesCapabilities && resumeID == nil:
             try finishAttach(name: frame.payload)
-        case (.terminal, .readyWithCapabilities) where !attached && requestsNativeStatus:
-            guard frame.payload.count > 4 else { throw ErhuError.invalidFrame }
-            let bits = frame.payload.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-            let enabled = ErhuCapabilities(rawValue: bits)
+        case (.terminal, .readyWithCapabilities) where !attached && usesCapabilities:
+            let (enabled, returnedID, name) = try frame.readyFields()
+            guard resumeID == nil || resumeID == returnedID else { throw ErhuError.resumeExpired }
             negotiatesInputMethod = negotiatesInputMethod && enabled.contains(.inputMethod)
             nativeStatusEnabled = enabled.contains(.nativeStatus)
             if !nativeStatusEnabled { clearStatusChannel() }
-            try finishAttach(name: frame.payload.dropFirst(4))
+            try finishAttach(name: name, resumeID: returnedID)
         case (.terminal, .takeoverResult) where attached:
             let result = try TakeoverResult(payload: frame.payload)
             guard pendingTakeover?.id == result.id else { return }
@@ -579,12 +598,12 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
-    private func finishAttach(name: Data) throws {
+    private func finishAttach(name: Data, resumeID: Data? = nil) throws {
         guard !name.isEmpty else { throw ErhuError.invalidFrame }
         deadline?.cancel()
         if nativeStatusEnabled && statusChannelClosed { throw ErhuError.nativeStatusLost }
         attached = true
-        report(.attached(client: String(decoding: name, as: UTF8.self)))
+        report(.attached(client: String(decoding: name, as: UTF8.self), resumeID: resumeID))
         guard nativeStatusEnabled else { return }
         if let statusSnapshot { report(.nativeStatus(statusSnapshot)) }
         else { scheduleTimeout(seconds: 8, error: .nativeStatusLost) }

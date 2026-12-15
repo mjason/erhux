@@ -19,6 +19,9 @@ struct WorkspaceView: View {
     @State private var reviewing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @SceneStorage("erhu.terminal.window") private var savedWindow: Data?
+    @State private var showRecoveryProgress = false
     @State private var restoreKeyboard = false
     #endif
     @State private var confirmsTakeover = false
@@ -62,6 +65,23 @@ struct WorkspaceView: View {
         NavigationStack {
             terminalContent
                 .navigationBarTitleDisplayMode(.inline)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            session.sceneActive(phase == .active)
+        }
+        .onChange(of: session.windowState(serverID: serverID)) { _, window in
+            if let window { savedWindow = try? JSONEncoder().encode(window) }
+        }
+        .task(id: scenePhase == .active && session.recovering) {
+            showRecoveryProgress = false
+            guard scenePhase == .active, session.recovering else { return }
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            showRecoveryProgress = true
+        }
+        .onChange(of: session.clientName) { _, client in
+            if !client.isEmpty, review?.remote.profile == session.profile {
+                review?.remote.client = client
+            }
         }
         #endif
     }
@@ -245,13 +265,24 @@ struct WorkspaceView: View {
             case .addServer:
                 sheet = .servers(edit: SavedServer(profile: ServerProfile(host: "")))
             case nil:
+                #if os(iOS)
+                if let savedWindow {
+                    guard let window = try? JSONDecoder().decode(TerminalResume.Window.self, from: savedWindow),
+                          let saved = catalog.server(window.serverID) else { return }
+                    serverID = saved.id
+                    session.restoreWindow(window, profile: saved.profile)
+                    return
+                }
+                #endif
                 serverID = server.id
                 if (try? server.profile.token()) != nil { connect(to: server) }
             }
         }
         .onDisappear {
             cancelDiscovery()
+            #if os(macOS)
             session.close()
+            #endif
         }
     }
 
@@ -286,10 +317,13 @@ struct WorkspaceView: View {
             if session.state.canConnect {
                 connectCard
             } else if session.state == .connecting {
-                ProgressView("正在连接…")
+                ProgressView(session.statusLabel + "…")
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
                     .glassPanel(in: Capsule())
+                    #if os(iOS)
+                    .opacity(session.recovering && !showRecoveryProgress ? 0 : 1)
+                    #endif
             }
         }
     }
