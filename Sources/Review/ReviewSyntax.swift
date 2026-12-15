@@ -165,7 +165,8 @@ enum ReviewSyntax {
         _ text: String, file: String, diff: ReviewDiff? = nil, grammar: ReviewGrammar = ReviewGrammar(),
         previous: ReviewHighlight? = nil
     ) -> TokenProvider {
-        TokenProvider(asyncValue: { _, edit in
+        // Spell out Neon's default to avoid a Swift 6.3 SILGen crash on Intel macOS.
+        TokenProvider(syncValue: { _ in nil }, asyncValue: { _, edit in
             await parse(text, file: file, diff: diff, grammar: grammar, previous: previous, edit: edit)
         })
     }
