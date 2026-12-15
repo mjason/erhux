@@ -8,7 +8,9 @@ struct ReviewPreview {
     let scripts: Bool
 
     @MainActor
-    final class Handler: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Handler: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandler,
+        WKScriptMessageHandlerWithReply
+    {
         let remote: ReviewRemote
         let port: UInt16
         let path: String
@@ -41,6 +43,23 @@ struct ReviewPreview {
             #else
                 UIPasteboard.general.string = string
             #endif
+        }
+
+        func userContentController(
+            _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+            replyHandler: @escaping @MainActor (Any?, String?) -> Void
+        ) {
+            guard markdown, message.frameInfo.isMainFrame, message.name == "reviewSyntax",
+                let args = message.body as? [String], args.count == 2, args[0].utf8.count < 64,
+                let language = ReviewLanguage.named(args[0])
+            else {
+                replyHandler([], nil)
+                return
+            }
+            Task {
+                let runs = await ReviewSyntax.markdownRuns(args[1], language: language)
+                replyHandler(runs.map { [$0.range.location, $0.range.length, $0.name] as [Any] }, nil)
+            }
         }
 
         func webView(
@@ -131,6 +150,7 @@ struct ReviewPreview {
             if markdown {
                 let content = config.userContentController
                 content.add(self, name: "copyCode")
+                content.addScriptMessageHandler(self, contentWorld: .page, name: "reviewSyntax")
                 func resource(_ name: String, _ ext: String) -> String {
                     guard let url = Bundle.main.url(forResource: name, withExtension: ext) else { return "" }
                     return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
@@ -140,6 +160,9 @@ struct ReviewPreview {
                         :root{color-scheme:dark}body{background:#141519;color:#e2e5ea;font:16px/1.65 -apple-system,sans-serif;padding:20px 6%;max-width:850px;margin:auto;overflow-wrap:anywhere}
                         h1,h2{border-bottom:1px solid #393c42;padding-bottom:.3em;line-height:1.3}
                         pre,code{font:14px/1.6 Menlo,monospace;background:#202329;border-radius:6px;padding:.15em .35em}
+                        .syntax-type{color:#6cdae5}.syntax-keyword{color:#ff6686}.syntax-string{color:#ffa54c}
+                        .syntax-comment{color:#979ba4}.syntax-function{color:#ad9eff}.syntax-attribute{color:#ffd560}
+                        .syntax-property{color:#8fc7ff}
                         pre{padding:14px;overflow:auto}pre code{padding:0}button{float:right}img,svg{max-width:100%}
                         a,summary{color:#81bbff}details a{display:block}blockquote{border-left:3px solid #608dce;margin-left:0;padding-left:16px;color:#adb6c1}
                         table{border-collapse:collapse}td,th{padding:6px 14px;border:1px solid #444}

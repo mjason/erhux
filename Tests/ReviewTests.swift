@@ -1,3 +1,4 @@
+import SwiftTreeSitter
 import XCTest
 
 @testable import ErhuX
@@ -29,8 +30,8 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(result.hunks.count, 1)
     }
 
-    func testSwiftHighlightingUsesGrammar() {
-        let result = ReviewSyntax.tokens("func add() { return }", swift: true)
+    func testSwiftHighlightingUsesGrammar() async {
+        let result = await ReviewSyntax.parse("func add() { return }", file: "main.swift")
         XCTAssertTrue(result.tokens.contains { $0.name == "keyword.function" })
     }
 
@@ -144,3 +145,165 @@ extension ReviewTests {
         }
     #endif
 }
+
+extension ReviewTests {
+    func testAllBundledTreeSitterQueries() {
+        for language in ReviewLanguage.allCases {
+            do {
+                let config = try language.configuration()
+                let parser = SwiftTreeSitter.Parser()
+                try parser.setLanguage(config.language)
+                XCTAssertNotNil(config.queries[.highlights])
+            } catch {
+                XCTFail("Invalid grammar for \(language): \(error)")
+            }
+        }
+    }
+
+    func testLanguageSpecificTokens() async {
+        let cases: [(String, String, [String: String])] = [
+            (
+                "lib/demo.py", "@dataclass\nclass Foo:\n    def run(x): return '🙂' # 中文",
+                ["@dataclass": "function", "Foo": "constructor", "def": "keyword", "# 中文": "comment"]
+            ),
+            ("tool", "#!/usr/bin/env python3\nprint('hello')", ["print": "function.builtin"]),
+            (
+                "Gemfile", "source 'local'\nclass Job\n  def run\n  end\nend",
+                ["Job": "constructor", "end": "keyword"]
+            ),
+            ("task.rb", "def run\n puts :ok\nend", ["run": "function.method", ":ok": "string.special.symbol"]),
+            (
+                "lib.rs", "#[derive(Debug)]\npub fn run(x: i32) { println!(\"hey\"); }",
+                [
+                    "#[derive(Debug)]": "attribute", "pub": "keyword", "i32": "type.builtin",
+                    "println": "function.macro",
+                ]
+            ),
+            (
+                "main.c", "#include <stdio.h>\nint main(void) { return 0; }",
+                ["#include": "keyword", "int": "type", "main": "function", "0": "number"]
+            ),
+            (
+                "kernel.cu",
+                "__global__ void run(float *a) { int i = blockIdx.x * blockDim.x + threadIdx.x; }\nrun<<<1, 32>>>(a);",
+                [
+                    "__global__": "keyword.modifier", "blockIdx": "constant.builtin",
+                    "threadIdx": "constant.builtin", "<<<": "keyword.launch", ">>>": "keyword.launch",
+                ]
+            ),
+            (
+                "math.cuh", "__device__ float add(float a, float b) { return a + b; }",
+                ["__device__": "keyword.modifier"]
+            ),
+            ("test.hpp", "template<typename T> class Point {};", ["template": "keyword"]),
+            ("file.tsx", "function get(x: number) { return x; }", ["get": "function"]),
+            ("test.go", "package main\nfunc main() {}", ["func": "keyword"]),
+            ("site.json", "{\"value\":42}", ["42": "number"]),
+            ("test.rb", "# 中文🙂\ndef launch; end", ["launch": "function.method"]),
+        ]
+        for (file, source, expected) in cases {
+            let app = await ReviewSyntax.parse(source, file: file)
+            for (word, name) in expected {
+                let found = app.tokens.first { token in
+                    token.name == name && (source as NSString).substring(with: token.range) == word
+                }
+                XCTAssertNotNil(found, "\(file): \(word) missing \(name) in \(app.tokens)")
+                if let found { XCTAssertNotNil(ReviewSyntax.color(for: found)) }
+            }
+        }
+    }
+
+    func testSyntaxKeepsLanguageBoundariesAndSizeLimit() async {
+        let cpp = await ReviewSyntax.parse("int threadIdx = 0;", file: "x.cpp")
+        XCTAssertFalse(cpp.tokens.contains { $0.name == "constant.builtin" })
+        let plain = await ReviewSyntax.parse("class def fn return", file: "notes.txt")
+        XCTAssertTrue(plain.tokens.isEmpty)
+        let large = await ReviewSyntax.parse(String(repeating: "def ", count: 75_000), file: "large.py")
+        XCTAssertNil(large.range)
+    }
+
+    func testDiffSyntaxSeparatesVersionsAndHunks() async {
+        let diff = ReviewDiff(
+            "@@ -1,3 +1,2 @@\n-/* 中文🙂\n- old */\n+int n = 1;\n return n;\n@@ -9 +9 @@\n-int a;\n+float b;")
+        let source = diff.display as NSString
+        let app = await ReviewSyntax.parse(diff.display, file: "demo.c", diff: diff)
+        let comments = app.tokens.filter { $0.name == "comment" }.map { source.substring(with: $0.range) }
+        XCTAssertEqual(comments, ["/* 中文🙂", " old */"])
+        XCTAssertTrue(app.tokens.contains { $0.name == "keyword" && source.substring(with: $0.range) == "return" })
+        XCTAssertEqual(app.tokens.filter { $0.name == "type" }.count, 3)
+        for token in app.tokens {
+            let line = source.lineRange(for: token.range)
+            XCTAssertGreaterThanOrEqual(token.range.location - line.location, 13)
+        }
+    }
+
+    func testEditsUpdateFollowingMultilineTokens() async throws {
+        let original = "message = 'ok'\nreturn 1\n# done\n"
+        let before = await ReviewSyntax.parse(original, file: "demo.py")
+        let changed = "message = '''ok'\nreturn 1\n'''\n# done\n"
+        let result = await ReviewSyntax.parse(
+            changed, file: "demo.py",
+            previous: ReviewHighlight(length: original.utf16.count, tokens: before.tokens),
+            edit: NSRange(location: 10, length: 2))
+        let keyword = (changed as NSString).range(of: "return")
+        XCTAssertTrue(NSLocationInRange(keyword.location, try XCTUnwrap(result.range)))
+        XCTAssertTrue(
+            result.tokens.contains { $0.name == "string" && NSLocationInRange(keyword.location, $0.range) })
+    }
+}
+
+extension ReviewTests {
+    func testIncrementalParsingMatchesFreshTreeAcrossUnicodeBoundaries() async {
+        let grammar = ReviewGrammar()
+        let prefix = "#" + String(repeating: "x", count: 4094)
+        for source in [
+            prefix + "🙂\nvalue = 1\n",
+            prefix + "🙃\nvalue = 1\nreturn 2\n",
+            "if True:\n    name = '中文'\n" + prefix + "🙂\nvalue = 3\n",
+            "def run():\n    return 'e\u{301}'\n",
+        ] {
+            let incremental = await ReviewSyntax.parse(source, file: "test.py", grammar: grammar)
+            let fresh = await ReviewSyntax.parse(source, file: "test.py")
+            XCTAssertEqual(incremental, fresh)
+            XCTAssertFalse(incremental.tokens.isEmpty)
+        }
+    }
+
+    func testFencedCodeUsesNonOverlappingNativeStyles() async {
+        let source = "@dataclass\nclass Record:\n    value = '🙂'\n"
+        let runs = await ReviewSyntax.markdownRuns(source, language: .python)
+        XCTAssertTrue(
+            runs.contains { $0.name == "keyword" && (source as NSString).substring(with: $0.range) == "class" })
+        for (left, right) in zip(runs, runs.dropFirst()) {
+            XCTAssertLessThanOrEqual(NSMaxRange(left.range), right.range.location)
+        }
+    }
+}
+
+#if os(macOS)
+    import WebKit
+
+    extension ReviewTests {
+        @MainActor func testMarkdownPreviewRendersTreeSitterColors() async throws {
+            let model = ReviewStore(remote: ReviewRemote(profile: ServerProfile(), token: Data(), root: "/tmp"))
+            model.file = "sample.md"
+            let code = "def run(x):\n    return x < 3  # 🙂\n"
+            model.bytes = Data(("```python\n" + code + "```\n").utf8)
+            let handler = ReviewPreview.Handler(store: model, scripts: false)
+            let web = handler.make()
+            defer { web.stopLoading() }
+            for _ in 0..<100 {
+                try await Task.sleep(for: .milliseconds(100))
+                if let highlighted = try? await web.evaluateJavaScript(
+                    "document.querySelector('code .syntax-keyword')?.textContent") as? String,
+                    highlighted == "def"
+                {
+                    let displayed = try await web.evaluateJavaScript("document.querySelector('pre code').textContent")
+                    XCTAssertEqual(displayed as? String, code)
+                    return
+                }
+            }
+            XCTFail("Markdown failed to render the Python fence")
+        }
+    }
+#endif

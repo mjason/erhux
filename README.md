@@ -73,8 +73,9 @@ macOS 26 或更新版本连接支持剪贴板文件上传的 Erhu 服务端后�
 - 点击工具栏的终端图标回到当前命令行。外接键盘可用 <kbd>Control</kbd> + <kbd>`</kbd> 在终端和审阅之间切换，按 ⌘F 查找文件内文本。编辑中临时返回终端会在当前窗口内保留草稿，切换服务器或关闭窗口前请先保存。
 - 从「文件」打开源码或预览，从「更改」打开差异。文件树按目录加载，筛选用于当前展开的条目。点文件名切换最近打开的文件。箭头按变更块跳转，放大镜按文本查找。
 - 工作区对比 HEAD 与当前文件，另列未跟踪文件。「上次提交」比较 HEAD 的第一父提交和 HEAD。点「记录本轮起点」后再让 AI 工作，返回时查看「本轮修改」。它比较快照后的全部变化，不能区分作者。快照仅在当前审阅会话保留引用，未忽略的新文件也会写入 Git 对象库。快照操作及其比较可能较慢。
-- 默认只读，点铅笔编辑 UTF-8 文件。保存会检查原文并用同目录临时文件替换，冲突时保留草稿。文件读取限 16 MiB，编辑限 2 MiB，差异输入限 3 MiB。超过约 30 万个 UTF-16 单元以纯文本呈现。源码和差异由系统 TextKit 2 排版，Neon 提供高亮标记。Swift 使用 Tree-sitter，其他语言共用基础语法规则。
+- 默认只读，点铅笔编辑 UTF-8 文件。保存会检查原文并用同目录临时文件替换，冲突时保留草稿。文件读取限 16 MiB，编辑限 2 MiB，差异输入限 3 MiB。超过约 30 万个 UTF-16 单元以纯文本呈现。源码和差异由系统 TextKit 2 排版，Neon 提供高亮标记。源码、Git 差异和 Markdown 预览中的语言代码块统一由本机 Tree-sitter 解析。编辑时复用当前文档的语法树。差异按块分别解析旧版和新版，缺少上下文时着色可能不完整。未识别的语言使用纯文本。
+- 支持 Swift、Python、Ruby、Rust、C、C++、CUDA（.cu 和 .cuh）、Objective-C、JavaScript、TypeScript、TSX、Go、Java、C#、PHP、HTML、CSS、Scala、Lua、Bash、Markdown、YAML、TOML、SQL 和 JSON。
 - Markdown 内置目录、KaTeX、Mermaid、代码复制。HTML 在独立的非持久 WebView 内按相对路径取资源，脚本默认关闭。只在信任项目时为当前页开启脚本。自动刷新检查当前文档，单独改动样式或图片可手动刷新。
 - 可选设置服务端 `ERHU_PREVIEW_PORTS=3000,5173`，从更多菜单选择「开发服务器」。仅对允许端口执行回环地址 HTTP GET，通过 QUIC 返回页面及资源。服务端需安装 curl。不转发 Cookie、登录信息、POST、WebSocket 或 HMR。带后端 API 或需要完整浏览器环境的应用可能需要额外适配。
 
-Markdown 渲染资源随应用打包。需要重新生成时运行 `sh Scripts/ReviewWeb/build.sh`。依赖声明见 Resources/ReviewDependencies.txt 和 Resources/ReviewLicenses.txt。
+Markdown 渲染资源随应用打包。需要重新生成时运行 `sh Scripts/ReviewWeb/build.sh`。语法包按提交锁定。部分上游包在 Xcode 解析清单时会漏编扫描器，更新版本后需运行 `python3 Scripts/sync-review-grammars.py <SourcePackages/checkouts>` 同步扫描器及许可证。依赖声明见 Resources/ReviewDependencies.txt、Resources/GrammarLicenses.txt 和 Resources/ReviewLicenses.txt。

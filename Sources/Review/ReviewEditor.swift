@@ -1,7 +1,5 @@
 import Neon
-import SwiftTreeSitter
 import SwiftUI
-import TreeSitterSwift
 
 #if os(macOS)
     typealias ReviewColor = NSColor
@@ -10,129 +8,6 @@ import TreeSitterSwift
     typealias ReviewColor = UIColor
     typealias ReviewFont = UIFont
 #endif
-
-enum ReviewSyntax {
-    static func tokens(_ text: String, swift: Bool) -> TokenApplication {
-        let range = NSRange(location: 0, length: text.utf16.count)
-        guard range.length < 300_000 else { return .noChange }
-        var tokens = [Token]()
-        if swift, let url = Bundle.main.url(forResource: "SwiftReview", withExtension: "scm"),
-            let data = try? Data(contentsOf: url)
-        {
-            let language = Language(tree_sitter_swift())
-            let parser = Parser()
-            if (try? parser.setLanguage(language)) != nil, let tree = parser.parse(text),
-                let query = try? Query(language: language, data: data)
-            {
-                let cursor = query.execute(in: tree)
-                while let capture = cursor.nextCapture() {
-                    if Task.isCancelled { return .noChange }
-                    if let name = capture.name { tokens.append(Token(name: name, range: capture.range)) }
-                }
-                return TokenApplication(tokens: tokens, range: range)
-            }
-        }
-        let pattern =
-            #"(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|("(?:\\.|[^"\\])*"|'[^'\n]*')|\b(import|if|else|do|while|struct|class|return|def|async|fn|function|public|private|let|const|var|new|for|in|try|await|case|enum|func|guard|override|mut|pub|use|impl|true|false|null|nil|throws|type|interface|export)\b|\b([A-Z]\w*|\d+)\b"#
-        let names = ["", "comment", "string", "keyword", "type"]
-        if let regex = try? NSRegularExpression(pattern: pattern) {
-            regex.enumerateMatches(in: text, range: range) { match, _, stop in
-                if Task.isCancelled {
-                    stop.pointee = true
-                    return
-                }
-                guard let match else { return }
-                for i in 1..<match.numberOfRanges where match.range(at: i).location != NSNotFound {
-                    tokens.append(Token(name: names[i], range: match.range))
-                }
-            }
-        }
-        return TokenApplication(tokens: tokens, range: range)
-    }
-
-    static func color(for token: Token) -> ReviewColor? {
-        let color: ReviewColor
-        switch token.name.split(separator: ".").first {
-        case "type", "number", "constant", "constructor": color = .systemTeal
-        case "keyword", "conditional", "repeat", "include", "exception", "modifier":
-            color = .systemPink
-        case "string", "character": color = .systemOrange
-        case "comment": color = .systemGray
-        case "function", "method": color = ReviewColor(red: 0.68, green: 0.62, blue: 1, alpha: 1)
-        default: return nil
-        }
-        return color
-    }
-
-    // Small edits are styled synchronously. A full file parse never runs on the main actor.
-    static func provider(_ text: String, swift: Bool) -> TokenProvider {
-        TokenProvider(
-            syncValue: { range in
-                guard range.length < 2048, !swift else { return nil }
-                let line = (text as NSString).substring(with: range)
-                return TokenApplication(
-                    tokens: tokens(line, swift: false).tokens.map {
-                        Token(
-                            name: $0.name,
-                            range: NSRange(location: range.location + $0.range.location, length: $0.range.length))
-                    }, range: range)
-            },
-            asyncValue: { _, range in
-                await parse(text, swift: swift, range: range)
-            })
-    }
-
-    static func parse(_ text: String, swift: Bool, range: NSRange) async -> TokenApplication {
-        let all = tokens(text, swift: swift)
-        return TokenApplication(
-            tokens: all.tokens.filter { NSIntersectionRange($0.range, range).length > 0 }, range: range)
-    }
-
-    static func style(_ text: String, app: TokenApplication, diff: Bool) async -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        let content = NSMutableAttributedString(
-            string: text,
-            attributes: [
-                .paragraphStyle: paragraph,
-                .font: ReviewFont.monospacedSystemFont(ofSize: 14, weight: .regular),
-                .foregroundColor: ReviewColor(white: 0.89, alpha: 1),
-            ])
-        for token in app.tokens {
-            guard let color = color(for: token) else { continue }
-            if NSMaxRange(token.range) <= content.length {
-                content.addAttribute(.foregroundColor, value: color, range: token.range)
-            }
-        }
-        if diff {
-            let raw = text as NSString
-            var i = 0
-            while i < raw.length && !Task.isCancelled {
-                let line = raw.lineRange(for: NSRange(location: i, length: 0))
-                let color: ReviewColor?
-                let marker = raw.character(at: i) == 64 || line.length < 13 ? i : i + 11
-                if marker != i {
-                    content.addAttribute(
-                        .foregroundColor, value: ReviewColor.systemGray, range: NSRange(location: i, length: 11)
-                    )
-                }
-                switch raw.character(at: marker) {
-                case 43: color = .systemGreen
-                case 45: color = .systemRed
-                case 64: color = .systemBlue
-                default: color = nil
-                }
-                if let color {
-                    content.addAttribute(.backgroundColor, value: color.withAlphaComponent(0.19), range: line)
-                    content.addAttribute(
-                        .foregroundColor, value: color, range: NSRange(location: marker, length: 1))
-                }
-                i = NSMaxRange(line)
-            }
-        }
-        return content
-    }
-}
 
 #if os(macOS)
     typealias CodeTextView = NSTextView
@@ -392,6 +267,9 @@ struct ReviewEditor {
         let store: ReviewStore
         let key: String
         var applying = false
+        let grammar = ReviewGrammar()
+        var lastHighlight: ReviewHighlight?
+        private var dirty: NSRange?
         var task: Task<Void, Never>?
         var lastJump = 0
         weak var pane: ReviewPane?
@@ -406,6 +284,11 @@ struct ReviewEditor {
             guard let storage = notification.object as? NSTextStorage,
                 storage.editedMask.contains(.editedCharacters)
             else { return }
+            // Coalesce edits between keystrokes, in the latest UTF-16 coordinates.
+            let edit = storage.editedRange
+            let start = min(edit.location, dirty?.location ?? edit.location)
+            let end = max(NSMaxRange(edit), (dirty.map(NSMaxRange) ?? 0) + storage.changeInLength)
+            dirty = NSRange(location: start, length: end - start)
             changed(storage)
         }
 
@@ -421,13 +304,14 @@ struct ReviewEditor {
             task = Task { [weak self, weak pane] in
                 do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
                 guard let self, let pane, !pane.composing, storage.string == text else { return }
-                let range = (text as NSString).lineRange(
-                    for: NSRange(location: min(pane.selection.location, storage.length), length: 0))
-                guard range.length > 0, range.length < 4096 else { return }
-                let provider = ReviewSyntax.provider(text, swift: store.ext == "swift")
-                let app: TokenApplication
-                if let instant = provider.sync(range) { app = instant } else { app = await provider.async(range) }
-                guard !Task.isCancelled, !pane.composing, storage.string == text, store.editing else { return }
+                let provider = ReviewSyntax.provider(
+                    text, file: store.file, grammar: grammar, previous: lastHighlight)
+                let app = await provider.async(dirty ?? NSRange(location: 0, length: storage.length))
+                guard !Task.isCancelled, !pane.composing, storage.string == text, store.editing,
+                    let range = app.range, NSMaxRange(range) <= storage.length
+                else { return }
+                lastHighlight = ReviewHighlight(length: storage.length, tokens: app.tokens)
+                dirty = nil
                 applying = true
                 storage.beginEditing()
                 defer {
@@ -436,7 +320,7 @@ struct ReviewEditor {
                     pane.gutter.refresh()
                 }
                 storage.addAttribute(.foregroundColor, value: ReviewColor(white: 0.89, alpha: 1), range: range)
-                for token in app.tokens {
+                for token in app.tokens where NSIntersectionRange(token.range, range).length > 0 {
                     if let color = ReviewSyntax.color(for: token) {
                         storage.addAttribute(
                             .foregroundColor, value: color, range: NSIntersectionRange(token.range, range))
@@ -457,8 +341,8 @@ struct ReviewEditor {
     func makeCoordinator() -> Coordinator { Coordinator(store) }
 
     func makePane(_ c: Coordinator) -> ReviewPane {
-        let diff = store.mode == .diff
-        let pane = ReviewPane(diff: diff)
+        let diff = store.mode == .diff ? store.diff : nil
+        let pane = ReviewPane(diff: diff != nil)
         c.pane = pane
         pane.editor.isEditable = store.editing
         let text = store.editing ? store.draft : store.source
@@ -477,13 +361,13 @@ struct ReviewEditor {
                 name: NSTextStorage.didProcessEditingNotification, object: storage)
         }
         pane.index(text)
-        let ext = store.ext
+        let file = store.file
         c.task = Task { [weak pane, weak c] in
             await Task.yield()
             guard !Task.isCancelled, let pane, let c else { return }
             if let y = store.offsets[c.key], c.lastJump == 0 { pane.restore(y) }
             guard text.utf16.count < 300_000 else { return }
-            let provider = ReviewSyntax.provider(text, swift: ext == "swift" && !diff)
+            let provider = ReviewSyntax.provider(text, file: file, diff: diff, grammar: c.grammar)
             let app = await provider.async(NSRange(location: 0, length: text.utf16.count))
             guard !Task.isCancelled else { return }
             let styled = await ReviewSyntax.style(text, app: app, diff: diff)
@@ -491,6 +375,7 @@ struct ReviewEditor {
                 return
             }
             // Change attributes only. Replacing the text here would reset selection and undo.
+            c.lastHighlight = ReviewHighlight(length: storage.length, tokens: app.tokens)
             c.applying = true
             storage.beginEditing()
             styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in
