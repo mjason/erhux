@@ -9,6 +9,38 @@ import Carbon
 @MainActor
 final class MetalTerminalView: TerminalView {
     var onRenderer: ((String) -> Void)?
+    private var openFile: ((String) -> Void)?
+    func watchFilePaths(_ open: @escaping (String) -> Void) {
+        openFile = open
+        #if os(macOS)
+        let tap = NSClickGestureRecognizer(target:self,action:#selector(fileTap))
+        tap.delaysPrimaryMouseButtonEvents = false
+        #else
+        let tap = UITapGestureRecognizer(target:self,action:#selector(fileTap))
+        tap.cancelsTouchesInView = false
+        #endif
+        addGestureRecognizer(tap)
+    }
+    @objc private func fileTap(_ sender: AnyObject) {
+        #if os(macOS)
+        guard NSEvent.modifierFlags.contains(.command),let tap = sender as? NSClickGestureRecognizer else{return}
+        let point = tap.location(in:self)
+        #else
+        guard let tap = sender as? UITapGestureRecognizer else{return}
+        let p = tap.location(in:self)
+        let point = CGPoint(x:p.x-bounds.minX,y:p.y-bounds.minY)
+        #endif
+        let grid = terminalDimensions
+        let size = getOptimalFrameSize().size
+        guard size.height > 0,size.width > 0 else{return}
+        let row = Int(point.y * CGFloat(grid.rows) / size.height)
+        let col = Int(point.x * CGFloat(grid.cols) / size.width)
+        guard row >= 0,row < grid.rows,col >= 0,let line = visibleRowsText(row..<(row+1)).first else{return}
+        let regex = try? NSRegularExpression(pattern:#"(?<![\w:/])(?:\.?/?[\w.\-]+/)*[\w\-]+\.(?:swift|rs|py|js|jsx|ts|tsx|md|html?|css|json|toml|go|c|cpp|h|java|rb|sh|ya?ml|txt|png|jpe?g|pdf)\b"#,options:.caseInsensitive)
+        for hit in regex?.matches(in:line,range:NSRange(line.startIndex...,in:line)) ?? [] where NSLocationInRange(col,hit.range) {
+            openFile?((line as NSString).substring(with:hit.range))
+        }
+    }
     private var attemptedMetal = false
 
     #if os(macOS)

@@ -15,6 +15,12 @@ struct WorkspaceView: View {
     @State private var discoveryID = UUID()
     @State private var sessionList: SessionList?
     @State private var sessionError: String?
+    @State private var review: ReviewStore?
+    @State private var reviewing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @State private var restoreKeyboard = false
+    #endif
     @State private var confirmsTakeover = false
 
     private enum Sheet: Identifiable {
@@ -38,7 +44,7 @@ struct WorkspaceView: View {
 
     #if os(macOS)
     private var terminalTabs: TerminalTabContext? {
-        guard sheet == nil, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
+        guard !reviewing, sheet == nil, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
         return TerminalTabContext(session: session, snapshot: snapshot)
     }
     #endif
@@ -65,6 +71,37 @@ struct WorkspaceView: View {
         return name.isEmpty || name == "main" ? server.displayName : "\(server.displayName) · \(name)"
     }
 
+    private func openReview(_ path: String? = nil) {
+        guard !reviewing, session.state == .attached, let remote = session.reviewRemote else { return }
+        if review?.remote.profile != remote.profile || (review?.editing != true && review?.initialDirectory != remote.root)
+            || review?.remote.token != remote.token {
+            review = ReviewStore(remote: remote)
+        }
+        #if os(macOS)
+        session.terminal.window?.makeFirstResponder(nil)
+        #else
+        restoreKeyboard = session.terminal.isFirstResponder
+        _ = session.terminal.resignFirstResponder()
+        #endif
+        reviewing = true
+        if let review, !review.editing {
+            Task { await review.refresh(path: path, reset: true) }
+        }
+    }
+
+    private func closeReview() {
+        reviewing = false
+    }
+
+    private func restoreTerminalFocus() {
+        guard !reviewing, session.state == .attached, sheet == nil else { return }
+        #if os(macOS)
+        session.terminal.window?.makeFirstResponder(session.terminal)
+        #else
+        if restoreKeyboard { _ = session.terminal.becomeFirstResponder() }
+        #endif
+    }
+
     private var terminalContent: some View {
         ZStack {
             WorkspaceTheme.windowBackground.ignoresSafeArea()
@@ -80,10 +117,25 @@ struct WorkspaceView: View {
             #if os(macOS)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             #endif
+            .allowsHitTesting(!reviewing)
+            .accessibilityHidden(reviewing)
+            if reviewing, let review {
+                ReviewView(store: review, close: closeReview)
+                    .zIndex(1)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 7)))
+                    .onDisappear {
+                        // Restore focus after the editor/search field releases its responder.
+                        Task { @MainActor in restoreTerminalFocus() }
+                    }
+            }
         }
-        .navigationTitle(workspaceTitle)
+        .animation(.easeInOut(duration: reduceMotion ? 0.1 : 0.2), value: reviewing)
+        .onChange(of: session.reviewPath) { _, path in
+            if let path { session.reviewPath = nil; openReview(path) }
+        }
+        .navigationTitle(reviewing ? "" : workspaceTitle)
         .toolbar {
-            if session.state == .attached, let path = session.nativeStatus?.activeDirectory {
+            if !reviewing, session.state == .attached, let path = session.nativeStatus?.activeDirectory {
                 let title = ToolbarItem(placement: .principal) {
                     DirectoryTitle(workspace: workspaceTitle, path: path)
                 }
@@ -98,7 +150,7 @@ struct WorkspaceView: View {
                 #endif
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                if session.state == .attached {
+                if !reviewing, session.state == .attached {
                     Button {
                         confirmsTakeover = true
                     } label: {
@@ -119,7 +171,10 @@ struct WorkspaceView: View {
                         Text("同一会话中的其他远程客户端将断开，正在运行的程序会继续运行。")
                     }
                 }
-                serverMenu
+                if !reviewing { serverMenu }
+            }
+            if !reviewing, session.state == .attached {
+                ReviewSwitchItem(reviewing: false) { openReview() }
             }
         }
         .alert("接管失败", isPresented: Binding(
@@ -178,7 +233,8 @@ struct WorkspaceView: View {
         }
         .onChange(of: session.operations.first?.id) { presentOperation() }
         .task {
-            guard !didStart else { return }
+            // The unit-test host must not query a saved server or its keychain credentials.
+            guard !didStart, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             didStart = true
             switch destination?.launchAction {
             case .chooseServer:

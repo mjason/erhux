@@ -39,6 +39,7 @@ struct ErhuFrame: Sendable {
         case offer = 17, accept, entry, data, done, operationError, fetch, resource
         case clipboardUpload = 25
         case clipboardFileUpload = 26
+        case workspace = 32
         case attachWithCapabilities = 27, readyWithCapabilities, statusSnapshot, selectTab, statusResult
     }
 

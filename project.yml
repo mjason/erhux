@@ -17,6 +17,15 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 packages:
+  Neon:
+    url: https://github.com/ChimeHQ/Neon
+    revision: 38cf4a6a05a6aa1e038b65a16f773c77d4145efc
+  SwiftTreeSitter:
+    url: https://github.com/ChimeHQ/SwiftTreeSitter
+    branch: main
+  tree-sitter-swift:
+    url: https://github.com/alex-pinkus/tree-sitter-swift
+    revision: 82bb3a533e0801fd2bbaa11dc49676e10bf41948
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
     # macOS Metal IME cursor fix from SwiftTerm PR #867.
@@ -31,6 +40,10 @@ targets:
     sources: [Sources, Resources]
     dependencies:
       - package: SwiftTerm
+      - package: Neon
+      - package: SwiftTreeSitter
+      - package: tree-sitter-swift
+        product: TreeSitterSwift
       - package: Sparkle
     settings:
       base:
@@ -42,6 +55,10 @@ targets:
     sources: [Sources, Resources]
     dependencies:
       - package: SwiftTerm
+      - package: Neon
+      - package: SwiftTreeSitter
+      - package: tree-sitter-swift
+        product: TreeSitterSwift
     settings:
       base:
         TARGETED_DEVICE_FAMILY: '1,2'

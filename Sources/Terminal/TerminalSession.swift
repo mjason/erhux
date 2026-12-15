@@ -35,6 +35,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     let name: String
     let terminal: MetalTerminalView
     var state = State.idle
+    var reviewPath: String?
+    var reviewRemote: ReviewRemote? {
+        connection?.reviewRemote(directory: nativeStatus?.activeDirectory ?? "")
+    }
     var renderer = ""
     private(set) var takingOver = false
     var takeoverError: String?
@@ -86,6 +90,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         terminal = MetalTerminalView(frame: .init(x: 0, y: 0, width: 720, height: 440), font: nil)
         WorkspaceTheme.configure(terminal)
         terminal.terminalDelegate = self
+        terminal.watchFilePaths { [weak self] path in self?.reviewPath = path }
         #if os(macOS)
         terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
         terminal.onOpenSPC = { [weak self] in self?.openSPC() ?? false }
@@ -433,7 +438,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     func bell(source: TerminalView) {}
-    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {}
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        if let url = URL(string:request.link),url.isFileURL {reviewPath = url.path}
+    }
 
     func clipboardCopy(source: TerminalView, content: Data) {
         guard state == .attached, !closing, let text = String(data: content, encoding: .utf8) else { return }
