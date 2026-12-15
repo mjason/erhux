@@ -402,10 +402,15 @@ struct ReviewView: View {
             if !focus && !store.tabs.isEmpty {
                 tabBar(availableWidth: availableWidth)
             }
+            // Center short previews and error messages within the space below the tabs.
+            documentContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var documentContent: some View {
+        VStack(spacing: 0) {
             if store.loading && !store.refreshingDocument {
-                Spacer()
                 ProgressView()
-                Spacer()
             } else if store.readFailed {
                 ContentUnavailableView(
                     "无法打开文件", systemImage: "doc.badge.ellipsis", description: Text("选择其他文件，或切换模式重试。"))
