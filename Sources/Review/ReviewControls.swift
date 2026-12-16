@@ -16,15 +16,18 @@ enum ReviewMetrics {
 extension View {
     @ViewBuilder
     func reviewPathMenu<Actions: View>(
-        _ path: String?, project: ReviewStore.Project?, directory: Bool = false,
+        _ path: String?, store: ReviewStore, directory: Bool = false,
         onDelete: (() -> Void)? = nil,
         @ViewBuilder actions: () -> Actions = { EmptyView() }
     ) -> some View {
         if let path {
             let name = (path as NSString).lastPathComponent
             contextMenu {
+                if onDelete != nil {
+                    ReviewFileActions(store: store, row: ReviewNode(id: path, dir: directory))
+                }
                 Section {
-                    Button(directory ? String(localized: "Copy Folder Name") : String(localized: "Copy File Name"), systemImage: "doc.on.doc") {
+                    Button(directory ? String(localized: "Copy Folder Name") : String(localized: "Copy File Name"), systemImage: "textformat") {
                         TerminalSession.copyText(name)
                     }
                     if name != path {
@@ -32,7 +35,7 @@ extension View {
                             TerminalSession.copyText(path)
                         }
                     }
-                    if let project {
+                    if let project = store.project {
                         Button("Copy Absolute Path", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
                             TerminalSession.copyText(project.absolutePath(for: path))
                         }

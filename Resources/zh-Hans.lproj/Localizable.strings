@@ -1,6 +1,8 @@
+"%@ copy" = "%@ 副本";
 "%@, unsaved" = "%@，未保存";
 "64-digit hexadecimal access token" = "64 位十六进制访问令牌";
 "@@ New File @@" = "@@ 新文件 @@";
+"A folder can’t be placed inside itself." = "文件夹不能放入自身或子目录。";
 "API key saved. Enter a new key to replace it." = "已保存 API Key，输入可替换";
 "Add Server" = "添加服务器";
 "All Tabs (%lld)" = "全部标签，共 %lld 个";
@@ -15,6 +17,7 @@
 "Auto Refresh" = "自动刷新";
 "Back to Terminal" = "返回终端";
 "Back" = "返回";
+"Cancel Cut" = "取消剪切";
 "Cancel Editing" = "取消编辑";
 "Cancel This Recording" = "取消本段录音";
 "Cancel" = "取消";
@@ -36,6 +39,7 @@
 "Close Find" = "关闭查找";
 "Close Other Tabs" = "关闭其他标签";
 "Close Tab" = "关闭标签";
+"Close the tabs at the destination or choose another name." = "请先关闭目标路径下的文件标签，或换个名称。";
 "Close" = "关闭";
 "Code Review" = "代码审阅";
 "Code review requires macOS 26 or iOS 26 or later." = "代码审阅需要系统 26 或更新版本";
@@ -73,7 +77,9 @@
 "Couldn’t read the transcript. Check your voice service settings." = "无法解析识别结果，请检查语音服务配置。";
 "Create Checkpoint" = "记录本轮起点";
 "Create a checkpoint?" = "记录本轮起点？";
+"Create" = "创建";
 "Current directory, %@" = "当前目录，%@";
+"Cut" = "剪切";
 "Default" = "默认";
 "Delete File…" = "删除文件…";
 "Delete Folder…" = "删除文件夹…";
@@ -102,6 +108,8 @@
 "Download the Apple language pack in Voice Input Settings first." = "请先在语音输入设置中下载 Apple 本机识别语言包。";
 "Downloaded %@" = "已下载 %@";
 "Downloading…" = "正在下载…";
+"Duplicate" = "创建副本";
+"Duplicate…" = "创建副本…";
 "Edit %@" = "编辑 %@";
 "Edit" = "编辑";
 "English (US)" = "英语（美国）";
@@ -149,6 +157,11 @@
 "Minimize and Keep Draft" = "最小化，保留草稿";
 "More Actions" = "更多操作";
 "Name (optional)" = "名称（可选）";
+"Name" = "名称";
+"New File" = "新建文件";
+"New File…" = "新建文件…";
+"New Folder" = "新建文件夹";
+"New Folder…" = "新建文件夹…";
 "New Terminal Window" = "新建终端窗口";
 "New binary file · %@" = "新增二进制文件 · %@";
 "Next Change" = "下一处";
@@ -172,6 +185,7 @@
 "Open" = "打开";
 "Other remote clients will be disconnected from this session. Running programs will keep working." = "同一会话中的其他远程客户端将断开，正在运行的程序会继续运行。";
 "Page Width" = "页面宽度";
+"Paste with a Different Name" = "换个名称粘贴";
 "Paste" = "粘贴";
 "Pasting attachments requires macOS 26 or iOS 26 or later." = "粘贴附件需要 macOS 26 或 iOS 26 及更新版本。";
 "Phone" = "手机";
@@ -186,6 +200,7 @@
 "Previous Tab" = "上一个标签";
 "Privacy Policy" = "隐私政策";
 "Processing…" = "正在处理…";
+"Project Root" = "项目根目录";
 "Provider" = "提供商";
 "Ready to edit" = "已识别，可编辑";
 "Received an invalid Erhu frame." = "收到了格式无效的 Erhu 帧。";
@@ -200,6 +215,8 @@
 "Refresh" = "刷新";
 "Release to Edit" = "松开后校对";
 "Release to Review" = "松开校对";
+"Rename" = "重命名";
+"Rename…" = "重命名…";
 "Replace CA Certificate" = "替换 CA 证书";
 "Restore Default" = "恢复默认";
 "Resume Editing Voice Draft" = "继续编辑语音草稿";

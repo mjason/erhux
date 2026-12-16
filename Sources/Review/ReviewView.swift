@@ -159,6 +159,28 @@ struct ReviewView: View {
             let path = store.project?.absolutePath(for: row.id) ?? row.id
             Text("This will permanently delete the following item from the server. It can’t be undone.\n\n\(path)")
         }
+        .alert(
+            store.naming?.title ?? "",
+            isPresented: Binding(get: { store.naming != nil }, set: { if !$0 { store.naming = nil } }),
+            presenting: store.naming
+        ) { action in
+            TextField("Name", text: $store.proposedName)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            Button(action.confirm) {
+                let name = store.proposedName
+                finishInput()
+                Task { await store.perform(action, name: name) }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!ReviewNode.validName(store.proposedName) ||
+                      action.source?.id == action.destination(store.proposedName).id)
+            Button("Cancel", role: .cancel) {}
+        } message: { action in
+            Text(verbatim: store.project?.absolutePath(for: action.folder) ?? action.folder)
+        }
         .alert("Preview Remote Development Server", isPresented: $askPort) {
             TextField("Port", text: $port)
             Button("Open") {
@@ -305,8 +327,19 @@ struct ReviewView: View {
                 badge: { $0 ? store.changes.count : nil },
                 title: { $0 ? String(localized: "Changes \(store.changes.count)") : String(localized: "Files") }
             ).padding(.horizontal, 12)
-            ReviewSearchField(title: String(localized: "Filter Files"), text: $filter)
-                .padding(.horizontal, 12)
+            HStack(spacing: 4) {
+                ReviewSearchField(title: String(localized: "Filter Files"), text: $filter)
+                if store.canManageFiles && !store.onlyChanges {
+                    Menu {
+                        ReviewFileActions(store: store, row: nil)
+                    } label: {
+                        glyph("ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Project Root").help("Project Root")
+                }
+            }
+            .padding(.horizontal, 12)
             ScrollView {
                 LazyVStack(spacing: 1) {
                     ForEach(
@@ -343,6 +376,7 @@ struct ReviewView: View {
                                 }
                             }
                             .foregroundStyle(tint(store.changes[row.id]))
+                            .opacity(store.isCut(row) ? 0.45 : 1)
                             .opacity(row.ignored && store.changes[row.id] == nil && !store.directories.contains(row.id)
                                 ? (store.file == row.id ? 0.8 : 0.5) : 1)
                             .padding(
@@ -358,7 +392,7 @@ struct ReviewView: View {
                         .accessibilityAddTraits(store.file == row.id ? .isSelected : [])
                         .help(row.id)
                         .reviewPathMenu(
-                            row.id, project: store.project, directory: row.dir,
+                            row.id, store: store, directory: row.dir,
                             onDelete: store.base == "last" || (store.onlyChanges && (row.dir || store.changes[row.id] == "D"))
                                 ? nil : { requestDelete(row) }
                         )
@@ -374,6 +408,7 @@ struct ReviewView: View {
             HStack {
                 Image(systemName: "arrow.triangle.branch")
                 Text(store.project?.branch ?? "").lineLimit(1)
+                if store.saving { ProgressView().controlSize(.small) }
                 Spacer()
                 if store.project?.git == true {
                     Menu { comparison } label: {

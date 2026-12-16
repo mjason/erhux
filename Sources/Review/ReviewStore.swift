@@ -14,17 +14,18 @@ struct ReviewRemote: Sendable {
         let original: Int
         let port: UInt16
         let dir: Bool?
+        let destination: String?
     }
 
     func fetch(
         _ op: String, _ path: String = "", base: String = "HEAD",
         port: UInt16 = 0, previous: String = "", original: Data = Data(), replacement: Data = Data(),
-        dir: Bool? = nil
+        dir: Bool? = nil, destination: String? = nil
     ) async throws -> Data {
         guard #available(macOS 26, iOS 26, *) else { throw ErhuError.server(String(localized: "Code review requires macOS 26 or iOS 26 or later.")) }
         let request = Request(
             client: client, op: op, cwd: root, path: path, base: base, previous: previous, original: original.count,
-            port: port, dir: dir)
+            port: port, dir: dir, destination: destination)
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try Task.checkCancellation()
@@ -56,7 +57,9 @@ struct ReviewRemote: Sendable {
                 }
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(45))
+                // Recursive remote operations may run well beyond a single document read.
+                let recursive = dir == true && (op == "move" || op == "delete")
+                try await Task.sleep(for: .seconds(recursive || op == "copy" ? 300 : 45))
                 throw ErhuError.timeout
             }
             defer { group.cancelAll() }
@@ -139,6 +142,7 @@ final class ReviewStore {
         let root, branch: String
         let git: Bool
         var canDelete: Bool?
+        var canManageFiles: Bool?
 
         func absolutePath(for relativePath: String) -> String {
             root + (root.hasSuffix("/") ? "" : "/") + relativePath
@@ -146,6 +150,9 @@ final class ReviewStore {
     }
     var remote: ReviewRemote
     var project: Project?
+    var clipboard: ReviewClipboard?
+    var naming: ReviewFileAction?
+    var proposedName = ""
     var diff = ReviewDiff("")
     var previous = [String: String]()
     var changes = [String: String]()
@@ -400,6 +407,16 @@ final class ReviewStore {
         activate(ReviewTab(path), preferDiff: preferDiff)
     }
 
+    func openCreatedFile(_ path: String) async {
+        // Start new Markdown and HTML files in the editor, not an empty preview.
+        tabModes[ReviewTab(path)] = .source
+        open(path, preferDiff: false)
+        await pending?.value
+        guard file == path, port == 0, !readFailed, mode == .source, !editing, bytes.count <= 2 << 20 else { return }
+        draft = source
+        editing = true
+    }
+
     func dev(_ value: UInt16) {
         activate(ReviewTab(port: value))
     }
@@ -491,10 +508,7 @@ final class ReviewStore {
         guard project?.canDelete == true else {
             return String(localized: "Update the Erhu server and reopen Code Review to delete files and folders.")
         }
-        guard base != "last", !row.id.isEmpty, !row.id.hasPrefix("/"),
-              !row.id.split(separator: "/", omittingEmptySubsequences: false).contains(where: {
-                  $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git"
-              }) else {
+        guard base != "last", row.validPath else {
             return String(localized: "This item can’t be deleted.")
         }
         if tabs.contains(where: { $0.port == 0 && row.contains($0.path) && isDirty($0) }) {
@@ -521,7 +535,33 @@ final class ReviewStore {
         didDelete(row)
     }
 
+    func didMove(_ row: ReviewNode, to destination: String) {
+        func moved(_ path: String) -> String {
+            row.contains(path) ? destination + path.dropFirst(row.id.count) : path
+        }
+        if port == 0 && row.contains(file) {
+            pending?.cancel()
+            rendered = nil
+            file = moved(file)
+        }
+        for (index, tab) in tabs.enumerated() where tab.port == 0 && row.contains(tab.path) {
+            let next = ReviewTab(moved(tab.path))
+            tabs[index] = next
+            tabModes[next] = tabModes.removeValue(forKey: tab)
+            drafts[next] = drafts.removeValue(forKey: tab)
+            scriptOverrides[next] = scriptOverrides.removeValue(forKey: tab)
+            positions[next.path] = positions.removeValue(forKey: tab.path)
+        }
+        if let item = clipboard, row.contains(item.row.id) {
+            clipboard?.row = ReviewNode(id: moved(item.row.id), dir: item.row.dir)
+        }
+        expanded = Set(expanded.map(moved))
+        collapsed = Set(collapsed.map(moved))
+        cache.removeAllObjects()
+    }
+
     func didDelete(_ row: ReviewNode) {
+        if let item = clipboard, row.contains(item.row.id) { clipboard = nil }
         listingGeneration = UUID()
         let parent = (row.id as NSString).deletingLastPathComponent
         children[parent]?.removeAll { $0.id == row.id }

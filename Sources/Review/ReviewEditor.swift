@@ -334,7 +334,7 @@ struct ReviewEditor {
 
     @MainActor final class Coordinator: NSObject {
         let store: ReviewStore
-        let file: String
+        var file: String
         let mode: ReviewMode
         let base: String
         let revision: UUID
@@ -477,6 +477,12 @@ struct ReviewEditor {
     }
 
     func update(_ pane: ReviewPane, _ c: Coordinator) {
+        // A move can preserve the live text view and its undo history.
+        if c.revision == store.revision, c.file != store.file, store.editing {
+            c.file = store.file
+            c.lastHighlight = nil
+            c.changed()
+        }
         let editable = store.editing && !store.saving
         if pane.editor.isEditable != editable {
             pane.editor.isEditable = editable

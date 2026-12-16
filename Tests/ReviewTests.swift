@@ -459,6 +459,88 @@ final class ReviewTabTests: XCTestCase {
         return store
     }
 
+    func testFileActionsValidateNamesAndKeepExtensionsOnConflict() throws {
+        for name in ["", " ", ".", "..", ".GiT", "a/b", "/outside", "a\0b"] {
+            XCTAssertFalse(ReviewNode.validName(name), name)
+        }
+        for name in ["a.rb", ".gitignore", "中文 文件", "1.2.3"] {
+            XCTAssertTrue(ReviewNode.validName(name))
+        }
+        let file = ReviewNode(id: "lib/example.test.swift", dir: false)
+        let duplicate = ReviewFileAction.duplicate(file)
+        let first = duplicate.suggestedName(occupied: [])
+        XCTAssertTrue(first.hasPrefix("example.test"))
+        XCTAssertTrue(first.hasSuffix(".swift"))
+        XCTAssertNotEqual(first, file.name)
+        XCTAssertNotEqual(first, duplicate.suggestedName(occupied: [first]))
+        XCTAssertEqual(duplicate.destination(first).id, "lib/" + first)
+        XCTAssertEqual(ReviewFileAction.rename(file).suggestedName(occupied: []), file.name)
+        let copy = ReviewFileAction.paste(.init(row: file, cut: false), into: "")
+        XCTAssertEqual(copy.operation, "copy")
+        XCTAssertEqual(copy.destination(file.name).id, file.name)
+        let cut = ReviewFileAction.paste(.init(row: file, cut: true), into: "other")
+        XCTAssertEqual(cut.operation, "move")
+        XCTAssertEqual(cut.destination(file.name).id, "other/example.test.swift")
+        XCTAssertTrue(ReviewFileAction.create(in: "", directory: true).destination("folder").dir)
+    }
+
+    func testNewPreviewableTextFileOpensForEditing() async {
+        let store = workspace([])
+        store.cache.setObject(NSData(), forKey: "read:empty.md")
+        await store.openCreatedFile("empty.md")
+        XCTAssertEqual(store.mode, .source)
+        XCTAssertTrue(store.editing)
+        XCTAssertFalse(store.hasDrafts)
+    }
+
+    func testMoveKeepsTabOrderDraftsAndClipboardInSync() async {
+        let store = workspace(["src/a.swift", "src/sub/b.swift", "src2/a.swift"])
+        store.open("src2/a.swift", preferDiff: false)
+        await store.pending?.value
+        store.open("src/a.swift", preferDiff: false)
+        await store.pending?.value
+        store.editing = true
+        store.draft = "a draft"
+        store.open("src/sub/b.swift", preferDiff: false)
+        await store.pending?.value
+        store.editing = true
+        store.draft = "b draft"
+        store.positions[store.file] = [.source: .init(y: 40, highlight: 3, selection: nil)]
+        store.expanded = ["src", "src/sub", "src2"]
+        store.clipboard = .init(row: .init(id: "src/sub", dir: true), cut: false)
+        store.didMove(.init(id: "src", dir: true), to: "dst")
+        XCTAssertEqual(store.tabs.map(\.path), ["src2/a.swift", "dst/a.swift", "dst/sub/b.swift"])
+        XCTAssertEqual(store.expanded, ["dst", "dst/sub", "src2"])
+        XCTAssertEqual(store.clipboard?.row.id, "dst/sub")
+        XCTAssertEqual(store.file, "dst/sub/b.swift")
+        XCTAssertEqual(store.positions[store.file]?[.source]?.highlight, 3)
+        XCTAssertEqual(store.draft, "b draft")
+        store.select(ReviewTab("dst/a.swift"))
+        XCTAssertEqual(store.draft, "a draft")
+        XCTAssertTrue(store.editing)
+        store.didDelete(.init(id: "dst", dir: true))
+        XCTAssertNil(store.clipboard)
+    }
+
+    func testClipboardRejectsNestedPasteAndCancelsCutInPlace() async {
+        let store = workspace([])
+        store.project = .init(root: "/tmp", branch: "", git: false)
+        XCTAssertFalse(store.canManageFiles)
+        store.project?.canManageFiles = true
+        XCTAssertTrue(store.canManageFiles)
+        let folder = ReviewNode(id: "src", dir: true)
+        store.clipboard = .init(row: folder, cut: true)
+        XCTAssertTrue(store.isCut(.init(id: "src/a", dir: false)))
+        XCTAssertFalse(store.isCut(.init(id: "src2", dir: true)))
+        await store.paste(into: "src/sub")
+        XCTAssertNotNil(store.error)
+        XCTAssertNotNil(store.clipboard)
+        await store.paste(into: "")
+        XCTAssertNil(store.clipboard)
+        store.base = "last"
+        XCTAssertFalse(store.canManageFiles)
+    }
+
     func testDeletionRequiresServerSupportAndProtectsActiveAndBackgroundDrafts() async throws {
         let store = workspace(["src/main.swift", "readme.txt"])
         let folder = ReviewNode(id: "src", dir: true)

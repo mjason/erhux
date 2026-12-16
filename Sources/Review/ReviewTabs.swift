@@ -21,7 +21,7 @@ struct ReviewTabs: View {
                                 select: { select(tab) }, close: { close([tab]) }
                             )
                             .reviewPathMenu(
-                                tab.port == 0 ? tab.path : nil, project: store.project,
+                                tab.port == 0 ? tab.path : nil, store: store,
                                 onDelete: store.base == "last" || store.changes[tab.path] == "D" ? nil : {
                                     requestDelete(ReviewNode(id: tab.path, dir: false))
                                 }
