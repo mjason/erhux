@@ -101,6 +101,13 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
     @ObservationIgnored private var connection: ErhuConnection?
     private var connectionID = UUID()
+
+    var voiceTarget: VoiceTarget? {
+        guard state == .attached, !closing, selectingTabID == nil else { return nil }
+        return VoiceTarget(connection: connectionID, session: nativeStatus?.session ?? name,
+                           epoch: nativeStatus?.version.epoch, tab: nativeStatus?.activeTabID)
+    }
+
     private var grid = TerminalGrid(columns: 80, rows: 24)
     private var closing = false
     private var detachLifetime: TerminalSession?
@@ -298,13 +305,13 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection?.selectTab(tabID, epoch: epoch)
     }
 
-    #if os(macOS)
     var keyboardTabStatus: NativeStatusSnapshot? {
         guard state == .attached, !closing, !showingScrollback,
               let nativeStatus, nativeStatus.barRow != nil else { return nil }
         return nativeStatus
     }
 
+    #if os(macOS)
     @discardableResult
     func selectTab(using shortcut: TerminalTabShortcut) -> Bool {
         guard let snapshot = keyboardTabStatus, let id = shortcut.tabID(in: snapshot) else { return false }

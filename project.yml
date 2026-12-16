@@ -171,6 +171,7 @@ targets:
       base:
         INFOPLIST_FILE: Config/Info-macOS.plist
         ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: Config/ErhuX-macOS.entitlements
   ErhuX-iOS:
     templates: [ReviewGrammars]
     type: application

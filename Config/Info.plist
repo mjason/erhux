@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>按住说话时采集声音，默认在设备上转成可编辑的文字。选择豆包后，录音会发送给火山引擎。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>使用 Apple 本机语音识别将你按住说话时的声音转为文字，供你校对、复制或插入终端。</string>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

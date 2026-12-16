@@ -7,6 +7,11 @@ struct WorkspaceView: View {
     @Environment(\.openWindow) private var openWindow
     #endif
 
+    @State private var voice = VoiceInput()
+    @State private var tryVoiceOnDismiss = false
+    #if os(macOS)
+    @State private var voiceShortcut = VoiceShortcut.current
+    #endif
     @State private var session: TerminalSession
     @State private var serverID: UUID?
     @State private var sheet: Sheet?
@@ -18,8 +23,8 @@ struct WorkspaceView: View {
     @State private var review: ReviewStore?
     @State private var reviewing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
     @SceneStorage("erhu.terminal.window") private var savedWindow: Data?
     @State private var showRecoveryProgress = false
     @State private var restoreKeyboard = false
@@ -47,7 +52,7 @@ struct WorkspaceView: View {
 
     #if os(macOS)
     private var terminalTabs: TerminalTabContext? {
-        guard !reviewing, sheet == nil, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
+        guard !reviewing, !voice.panelVisible, sheet == nil, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
         return TerminalTabContext(session: session, snapshot: snapshot)
     }
     #endif
@@ -92,7 +97,7 @@ struct WorkspaceView: View {
     }
 
     private func openReview(_ path: String? = nil) {
-        guard !reviewing, session.state == .attached, let remote = session.reviewRemote else { return }
+        guard !reviewing, !voice.busy, !voice.panelVisible, session.state == .attached, let remote = session.reviewRemote else { return }
         if review?.remote.profile != remote.profile
             || (review?.hasDrafts != true && review?.editing != true && review?.initialDirectory != remote.root)
             || review?.remote.token != remote.token {
@@ -118,7 +123,7 @@ struct WorkspaceView: View {
     }
 
     private func restoreTerminalFocus() {
-        guard !reviewing, session.state == .attached, sheet == nil else { return }
+        guard !reviewing, !voice.panelVisible, session.state == .attached, sheet == nil else { return }
         #if os(macOS)
         session.terminal.window?.makeFirstResponder(session.terminal)
         #else
@@ -126,7 +131,7 @@ struct WorkspaceView: View {
         #endif
     }
 
-    private var terminalContent: some View {
+    private var terminalStack: some View {
         ZStack {
             WorkspaceTheme.windowBackground.ignoresSafeArea()
             VStack(spacing: 0) {
@@ -141,10 +146,12 @@ struct WorkspaceView: View {
             #if os(macOS)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             #endif
-            .allowsHitTesting(!reviewing)
-            .accessibilityHidden(reviewing)
+            .allowsHitTesting(!reviewing && !voice.panelVisible)
+            .accessibilityHidden(reviewing || voice.panelVisible)
             if reviewing, let review {
                 ReviewView(store: review, close: closeReview)
+                    .allowsHitTesting(!voice.panelVisible)
+                    .accessibilityHidden(voice.panelVisible)
                     .zIndex(1)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 7)))
                     .onDisappear {
@@ -153,12 +160,67 @@ struct WorkspaceView: View {
                     }
             }
         }
+        .overlay { VoiceLayer(voice: voice, session: session) }
+        .onChange(of: voice.panelVisible) { _, visible in
+            if visible {
+                #if os(macOS)
+                if session.terminal.window?.firstResponder === session.terminal {
+                    session.terminal.window?.makeFirstResponder(nil)
+                }
+                #else
+                restoreKeyboard = session.terminal.isFirstResponder
+                _ = session.terminal.resignFirstResponder()
+                #endif
+            } else {
+                Task { @MainActor in restoreTerminalFocus() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { voice.interrupt() }
+        }
+        .onChange(of: session.voiceTarget) { _, _ in voice.interrupt() }
+        .onChange(of: sheet?.id) { _, id in if id != nil { voice.interrupt() } }
+        #if os(macOS)
+        .background(VoiceKeyMonitor(handle: handleVoiceKey))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { event in
+            if let window = event.object as? NSWindow, window === session.terminal.window { voice.interrupt() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
+            if let window = event.object as? NSWindow, window === session.terminal.window { voiceShortcut = .current }
+        }
+        #endif
+        .sheet(isPresented: $voice.showSettings, onDismiss: {
+            #if os(macOS)
+            voiceShortcut = .current
+            #endif
+            if tryVoiceOnDismiss { tryVoiceOnDismiss = false; voice.tryVoice() }
+        }) {
+            VoiceSettings(tryVoice: voice.phase == .idle ? { tryVoiceOnDismiss = true } : nil)
+        }
+        .alert("语音输入", isPresented: Binding(
+            get: { voice.alert != nil },
+            set: { if !$0 { voice.alert = nil } }
+        )) {
+            Button("语音输入设置") { voice.showSettings = true }
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(voice.alert ?? "")
+        }
+    }
+
+    private var terminalToolbar: some View {
+        Group { terminalStack }
         .animation(.easeInOut(duration: reduceMotion ? 0.1 : 0.2), value: reviewing)
         .onChange(of: session.reviewPath) { _, path in
             if let path { session.reviewPath = nil; openReview(path) }
         }
         .navigationTitle(reviewing ? "" : workspaceTitle)
         .toolbar {
+            if voice.phase == .minimized && (reviewing || session.keyboardTabStatus == nil) {
+                ToolbarItem(placement: .primaryAction) {
+                    VoiceRestoreButton(voice: voice, compact: true)
+                }
+            }
             if !reviewing, session.state == .attached, let path = session.nativeStatus?.activeDirectory {
                 let title = ToolbarItem(placement: .principal) {
                     DirectoryTitle(workspace: workspaceTitle, path: path)
@@ -201,6 +263,10 @@ struct WorkspaceView: View {
                 ReviewSwitchItem(reviewing: false) { openReview() }
             }
         }
+    }
+
+    private var terminalContent: some View {
+        Group { terminalToolbar }
         .alert("接管失败", isPresented: Binding(
             get: { session.takeoverError != nil },
             set: { if !$0 { session.takeoverError = nil } }
@@ -280,6 +346,7 @@ struct WorkspaceView: View {
             }
         }
         .onDisappear {
+            voice.interrupt()
             cancelDiscovery()
             #if os(macOS)
             session.close()
@@ -295,7 +362,7 @@ struct WorkspaceView: View {
                     if let snapshot = session.nativeStatus, snapshot.barRow != nil {
                         GeometryReader { geometry in
                             if let row = session.nativeStatusRow(in: geometry.size) {
-                                NativeTerminalStatusBar(snapshot: snapshot, session: session)
+                                NativeTerminalStatusBar(snapshot: snapshot, session: session, voice: voice)
                                     #if os(iOS)
                                     .frame(width: geometry.size.width, height: 44)
                                     #else
@@ -329,6 +396,28 @@ struct WorkspaceView: View {
         }
     }
 
+    #if os(macOS)
+    private func handleVoiceKey(_ event: NSEvent) -> Bool {
+        if let key = voice.heldKey {
+            if key.released(event) {
+                voice.heldKey = nil
+                voice.release()
+                return event.type == .keyUp
+            }
+            if event.type == .keyDown, event.keyCode == 53 { voice.cancelHold(); return true }
+            return event.type == .keyDown && event.keyCode == key.code
+        }
+        guard event.type == .keyDown, !reviewing || voice.panelVisible, sheet == nil, !voice.showSettings,
+              voice.panelVisible || session.terminal.window?.firstResponder === session.terminal else { return false }
+        guard voiceShortcut.matches(event) else { return false }
+        if !event.isARepeat && !voice.busy {
+            voice.heldKey = voiceShortcut
+            voice.press(target: session.voiceTarget)
+        }
+        return true
+    }
+    #endif
+
     private var serverMenu: some View {
         Menu {
             Section("服务器") {
@@ -355,6 +444,8 @@ struct WorkspaceView: View {
                     Button("分离会话", systemImage: "rectangle.portrait.and.arrow.right") { session.disconnect() }
                 }
             }
+            Button("语音输入设置…", systemImage: "mic") { voice.showSettings = true }
+                .disabled(voice.busy)
             #if os(iOS)
             if let privacyURL = URL(string: "https://github.com/mjason/erhux/blob/main/PRIVACY.md") {
                 Link(destination: privacyURL) {
@@ -445,7 +536,7 @@ struct WorkspaceView: View {
 
     #if os(iOS)
     private var terminalKeys: some View {
-        TerminalKeyBar(session: session)
+        TerminalKeyBar(session: session, voice: voice)
     }
     #endif
 

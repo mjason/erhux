@@ -4,6 +4,7 @@ import SwiftUI
 struct NativeTerminalStatusBar: View {
     let snapshot: NativeStatusSnapshot
     let session: TerminalSession
+    let voice: VoiceInput
     @State private var details: Details?
 
     private enum Details: Hashable, Identifiable {
@@ -58,10 +59,13 @@ struct NativeTerminalStatusBar: View {
             }
             StatusGlassGroup {
                 HStack(spacing: 5) {
+                    if voice.phase == .minimized {
+                        VoiceRestoreButton(voice: voice, compact: size.width < 600)
+                    }
                     #if os(iOS)
                     if snapshot.tabs.count > 1 { tabMenu }
                     #else
-                    if size.width >= 720, let metrics = snapshot.metrics {
+                    if size.width >= 720, voice.phase != .minimized, let metrics = snapshot.metrics {
                         Text(verbatim: metrics)
                             .monospacedDigit()
                             .foregroundStyle(WorkspaceTheme.secondary)

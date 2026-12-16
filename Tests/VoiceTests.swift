@@ -1,0 +1,143 @@
+import AVFoundation
+import XCTest
+@testable import ErhuX
+
+final class VoiceTests: XCTestCase {
+    func testRequestAndAudioPacketBoundaries() throws {
+        let service = DoubaoASR(apiKey: "fixture", resourceID: "volc.seedasr.sauc.duration")
+        XCTAssertEqual(service.request.value(forHTTPHeaderField: "X-Api-Key"), "fixture")
+        XCTAssertNotEqual(service.request.value(forHTTPHeaderField: "X-Api-Request-Id"),
+                          service.request.value(forHTTPHeaderField: "X-Api-Request-Id"))
+        let first = DoubaoFrame.start
+        XCTAssertEqual(Array(first.prefix(8)), [17, 17, 16, 0, 0, 0, 0, 1])
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: first.dropFirst(12)) as? [String: Any])
+        let request = try XCTUnwrap(payload["request"] as? [String: Any])
+        XCTAssertEqual(request["enable_nonstream"] as? Bool, false)
+        XCTAssertEqual(request["result_type"] as? String, "full")
+        var packets = DoubaoFrame.Packets()
+        XCTAssertThrowsError(try packets.finish())
+        XCTAssertTrue(packets.append(Data(repeating: 0, count: 6400)).isEmpty)
+        let frames = packets.append(Data(repeating: 1, count: 6402))
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(Array(frames[0].prefix(12)), [17, 33, 0, 0, 0, 0, 0, 2, 0, 0, 25, 0])
+        XCTAssertEqual(Array(try packets.finish()), [17, 35, 0, 0, 255, 255, 255, 252, 0, 0, 0, 2, 1, 1])
+    }
+
+    func testResponseIgnoresSentenceEndAndHonorsFinalFlag() throws {
+        let json = Data(#"{"result":{"text":"第一句","utterances":[{"definite":true}]}}"#.utf8)
+        let response = Data([17, 145, 16, 0, 0, 0, 0, 1, 0, 0, 0, UInt8(json.count)]) + json
+        let partial = try DoubaoFrame.decode(response)
+        XCTAssertFalse(partial.last)
+        XCTAssertEqual(partial.text, "第一句")
+        for end in 0..<response.count {
+            XCTAssertThrowsError(try DoubaoFrame.decode(response.prefix(end)))
+        }
+        let compressed = try XCTUnwrap(Data(base64Encoded: "H4sIAGlaIWsC/6tWKkotLs0pUbKqVipJrQDSSs93dzxfsV+pthYASMGt5RwAAAA="))
+        let final = try DoubaoFrame.decode(Data([17, 147, 17, 0, 255, 255, 255, 254, 0, 0, 0, UInt8(compressed.count)]) + compressed)
+        XCTAssertTrue(final.last)
+        XCTAssertEqual(final.text, "终稿")
+        XCTAssertThrowsError(try DoubaoFrame.decode(Data([17, 240, 0, 0, 0, 0, 0, 7]))) {
+            guard case VoiceError.rejected(7) = $0 else { return XCTFail("Expected service error") }
+        }
+    }
+
+    private struct Example: SpeechRecognitionProvider {
+        func transcribe(_ audio: VoiceAudio, update: @escaping @Sendable (String) async -> Void) async throws {
+            for try await data in audio { await update(String(decoding: data, as: UTF8.self)) }
+            await update("最终结果")
+        }
+    }
+
+    @MainActor private func waitFor(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("State did not settle")
+    }
+
+    @MainActor func testManualStopEditingMinimizeAndSafeInsertion() async throws {
+        let voice = VoiceInput()
+        let target = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 3)
+        let (stream, sink) = VoiceAudio.makeStream()
+        voice.start(target: target, provider: Example(), audio: stream)
+        sink.yield(Data("第一句".utf8))
+        sink.yield(Data("第一句 第二句".utf8))
+        try await waitFor { voice.text == "第一句 第二句" }
+        XCTAssertEqual(voice.phase, .recording)
+        voice.release()
+        XCTAssertFalse(voice.canInsert(into: target))
+        XCTAssertEqual(voice.phase, .finishing)
+        sink.finish()
+        try await waitFor { voice.phase == .editing }
+        XCTAssertEqual(voice.text, "最终结果")
+        voice.text = "修复 🐛\r\npath\t\u{1b}\u{0}a\u{2028}b"
+        voice.selection = NSRange(location: 3, length: 2)
+        voice.minimize()
+        XCTAssertFalse(voice.canInsert(into: target))
+        voice.restore()
+        XCTAssertEqual(voice.selection, NSRange(location: 3, length: 2))
+        XCTAssertEqual(voice.insertion, "修复 🐛  path a b")
+        XCTAssertTrue(voice.canInsert(into: target))
+        XCTAssertFalse(voice.canInsert(into: nil))
+        XCTAssertFalse(voice.canInsert(into: .init(connection: target.connection, session: "main", epoch: 1, tab: 4)))
+        XCTAssertFalse(voice.canInsert(into: .init(connection: UUID(), session: "main", epoch: 1, tab: 3)))
+        let draft = voice.text
+        let (second, more) = VoiceAudio.makeStream()
+        voice.start(target: nil, provider: Example(), audio: second)
+        more.yield(Data("追加".utf8))
+        try await waitFor { voice.text == draft + "追加" }
+        voice.cancelHold()
+        more.finish()
+        XCTAssertEqual(voice.text, draft)
+        XCTAssertEqual(voice.phase, .editing)
+        let (third, last) = VoiceAudio.makeStream()
+        voice.start(target: nil, provider: Example(), audio: third)
+        last.yield(Data("保留".utf8))
+        try await waitFor { voice.text == draft + "保留" }
+        last.finish(throwing: VoiceError.interrupted)
+        try await waitFor { voice.phase == .editing }
+        XCTAssertEqual(voice.text, draft + "保留")
+        XCTAssertNotNil(voice.message)
+        voice.discard()
+        XCTAssertNil(voice.target)
+        XCTAssertEqual(voice.text, "")
+    }
+
+    @MainActor func testAppleTrialHasNoKeyOrInsertionTarget() async throws {
+        XCTAssertTrue(try VoiceProvider.apple.recognizer() is AppleASR)
+        let voice = VoiceInput()
+        voice.tryVoice()
+        let terminal = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 1)
+        let (stream, sink) = VoiceAudio.makeStream()
+        voice.start(target: terminal, provider: Example(), audio: stream)
+        voice.release()
+        sink.finish()
+        try await waitFor { voice.phase == .editing }
+        XCTAssertEqual(voice.text, "最终结果")
+        XCTAssertNil(voice.target)
+        XCTAssertFalse(voice.canInsert(into: terminal))
+        voice.minimize()
+        voice.restore()
+        XCTAssertNil(voice.target)
+        XCTAssertFalse(voice.canInsert(into: nil))
+    }
+
+    func testCaptureConvertsStereoAndRetainsSilence() async throws {
+        let input = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 4800))
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<2 {
+            samples[channel].update(repeating: 0, count: 4800)
+        }
+        let (audio, sink) = VoiceAudio.makeStream()
+        let converter = try XCTUnwrap(VoiceConverter(input: input, sink: sink))
+        for _ in 0..<10 { converter.convert(buffer) }
+        converter.finish()
+        var output = Data()
+        for try await chunk in audio { output.append(chunk) }
+        XCTAssertEqual(output.count, 32000)
+        XCTAssertTrue(output.allSatisfy { $0 == 0 })
+    }
+}

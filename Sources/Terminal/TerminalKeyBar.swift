@@ -4,6 +4,7 @@ import SwiftUI
 
 struct TerminalKeyBar: View {
     let session: TerminalSession
+    let voice: VoiceInput
     @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
     @State private var showingPhotos = false
     @State private var showingFiles = false
@@ -105,6 +106,7 @@ struct TerminalKeyBar: View {
             .accessibilityLabel("粘贴")
             .accessibilityHint("长按可从相册或文件选取附件")
         }
+        VoiceHoldButton(voice: voice, session: session)
     }
 
     @ViewBuilder private var commands: some View {
