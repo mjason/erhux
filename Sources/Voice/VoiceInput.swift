@@ -66,7 +66,20 @@ final class VoiceInput {
                 guard status == .authorized else { alert = AppleASR.Failure.permission.localizedDescription; return }
             }
             let granted = await AVCaptureDevice.requestAccess(for: .audio)
-            alert = granted ? String(localized: "The microphone is ready. Press and hold again to speak.") : VoiceError.microphone.localizedDescription
+            guard granted else { alert = VoiceError.microphone.localizedDescription; return }
+            #if os(iOS)
+            alert = String(localized: "The microphone is ready. Tap it again to start recording.")
+            #else
+            alert = String(localized: "The microphone is ready. Press and hold again to speak.")
+            #endif
+        }
+    }
+
+    func toggleRecording(target: VoiceTarget?) {
+        switch phase {
+        case .idle, .editing, .minimized: press(target: target)
+        case .recording: release()
+        case .finishing: break
         }
     }
 
@@ -149,7 +162,13 @@ final class VoiceInput {
     private func complete(error: String?) {
         stop()
         message = error
-        if text == base && error == nil { message = String(localized: "No speech recognized. Press and hold to try again.") }
+        if text == base && error == nil {
+            #if os(iOS)
+            message = String(localized: "No speech recognized. Tap the mic to try again.")
+            #else
+            message = String(localized: "No speech recognized. Press and hold to try again.")
+            #endif
+        }
         if text.isEmpty {
             phase = previous == .editing ? .editing : .idle
             if phase == .idle { target = nil }

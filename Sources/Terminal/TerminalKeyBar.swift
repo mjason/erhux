@@ -12,7 +12,7 @@ struct TerminalKeyBar: View {
 
     var body: some View {
         Group {
-            if session.selectingText {
+            if session.selectingText && !voice.busy {
                 selectionBar
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -106,7 +106,7 @@ struct TerminalKeyBar: View {
             .accessibilityLabel("Paste")
             .accessibilityHint("Touch and hold to choose an attachment from Photos or Files.")
         }
-        VoiceHoldButton(voice: voice, session: session)
+        VoiceRecordButton(voice: voice, session: session)
     }
 
     @ViewBuilder private var commands: some View {

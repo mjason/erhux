@@ -141,6 +141,11 @@ struct WorkspaceView: View {
                 terminalPane
                 #else
                 terminalPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if voice.busy && !voice.panelVisible {
+                            VoiceRecordingBanner(voice: voice).padding(.bottom, 8)
+                        }
+                    }
                 if session.state == .attached { terminalKeys }
                 #endif
                 if session.nativeStatus == nil { status }

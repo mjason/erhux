@@ -26,51 +26,119 @@ struct VoiceRestoreButton: View {
 }
 
 #if os(iOS)
-struct VoiceHoldButton: View {
+struct VoiceRecordButton: View {
     let voice: VoiceInput
     let session: TerminalSession
     var supplement = false
-    @GestureState private var down = false
-    @State private var tracking = false
 
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: down ? "mic.fill" : "mic")
-            if supplement { Text(down ? String(localized: "Release to Review") : (voice.text.isEmpty ? String(localized: "Hold to Talk") : String(localized: "Hold to Add"))).font(.subheadline) }
-        }
-        .foregroundStyle(down ? Color.red : WorkspaceTheme.accent)
-        .padding(.horizontal, supplement ? 14 : 0)
-        .frame(minWidth: 44, maxWidth: supplement ? nil : .infinity, minHeight: supplement ? 44 : 48)
-        .background {
-            if supplement {
-                if #available(iOS 26, *) {
-                    Capsule().fill(.clear).glassEffect(.regular.interactive(), in: Capsule())
-                } else {
-                    Capsule().fill(.quaternary)
-                }
-            }
-        }
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0)
-            .updating($down) { _, current, _ in current = true }
-            .onChanged { _ in
-                guard !tracking else { return }
-                tracking = true
-                voice.press(target: session.voiceTarget)
-            }
-            .onEnded { _ in end() })
-        .onChange(of: down) { _, pressed in if !pressed { end() } }
-        .onDisappear { end() }
-        .accessibilityLabel(supplement ? String(localized: "Hold to Add More") : String(localized: "Hold to Talk"))
+    // The terminal toolbar stays visible behind the draft, but only one mic is active.
+    private var phase: VoiceInput.Phase { !supplement && voice.panelVisible ? .idle : voice.phase }
+    private var recording: Bool { phase == .recording }
+    private var title: String {
+        if recording { return String(localized: "Stop Recording") }
+        if phase == .finishing { return String(localized: "Finishing transcription…") }
+        return voice.text.isEmpty ? String(localized: "Start Recording") : String(localized: "Add Voice")
     }
 
-    private func end() {
-        guard tracking else { return }
-        tracking = false
-        voice.release()
+    var body: some View {
+        Button {
+            voice.toggleRecording(target: session.voiceTarget)
+        } label: {
+            HStack(spacing: 5) {
+                if phase == .finishing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: recording ? "mic.fill" : "mic")
+                }
+                if supplement && voice.phase != .finishing {
+                    Text(title).font(.subheadline.weight(.medium))
+                }
+            }
+            .foregroundStyle(recording ? .white : WorkspaceTheme.accent)
+            .padding(.horizontal, supplement ? 14 : 0)
+            .frame(minWidth: 44, maxWidth: supplement ? nil : .infinity, minHeight: supplement ? 44 : 48)
+            .background {
+                if recording {
+                    Capsule().fill(Color.red)
+                        .frame(width: supplement ? nil : 38, height: 38)
+                } else if supplement {
+                    if #available(iOS 26, *) {
+                        Capsule().fill(.clear).glassEffect(.regular.interactive(), in: Capsule())
+                    } else {
+                        Capsule().fill(.quaternary)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(phase == .finishing)
+        .accessibilityLabel(title)
     }
 }
 #endif
+
+struct VoiceRecordingBanner: View {
+    let voice: VoiceInput
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                VoiceRecordingStatus(voice: voice)
+                #if os(iOS)
+                Button(action: voice.cancelHold) {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel This Recording")
+                #endif
+            }
+            if !voice.text.isEmpty {
+                Text(verbatim: String(voice.text.suffix(90)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(3).truncationMode(.head)
+                    #if os(iOS)
+                    .padding(.bottom, 12).padding(.trailing, 12)
+                    #endif
+            }
+        }
+        #if os(iOS)
+        .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 2)
+        #else
+        .padding(16)
+        #endif
+        .frame(maxWidth: 510)
+        .glassPanel(in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct VoiceRecordingStatus: View {
+    let voice: VoiceInput
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if voice.phase == .recording {
+                Image(systemName: "waveform").foregroundStyle(.red)
+                Text(voice.started, style: .timer).monospacedDigit().frame(minWidth: 46, alignment: .leading)
+                Spacer(minLength: 0)
+                #if os(iOS)
+                Text(voice.panelVisible ? String(localized: "Tap to stop") : String(localized: "Tap the mic again to stop"))
+                    .layoutPriority(1)
+                #else
+                Text("Release to Edit")
+                #endif
+            } else {
+                ProgressView().controlSize(.small)
+                Text("Finishing transcription…")
+            }
+        }
+        .font(.subheadline)
+    }
+}
 
 struct VoiceLayer: View {
     let voice: VoiceInput
@@ -82,39 +150,24 @@ struct VoiceLayer: View {
             if voice.panelVisible {
                 Color.black.opacity(0.45).ignoresSafeArea().onTapGesture {}
                 panel.padding(12)
-            } else if voice.busy {
-                VStack(spacing: 8) {
-                    recordingStatus
-                    if !voice.text.isEmpty {
-                        Text(verbatim: String(voice.text.suffix(90)))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .lineLimit(3).truncationMode(.head)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: 510)
-                .glassPanel(in: RoundedRectangle(cornerRadius: 18))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 115)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .allowsHitTesting(false)
             }
+            #if os(macOS)
+            if voice.busy && !voice.panelVisible {
+                VoiceRecordingBanner(voice: voice)
+                    .padding(.bottom, 115)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .allowsHitTesting(false)
+            }
+            #endif
         }
     }
 
-    private var recordingStatus: some View {
-        HStack(spacing: 8) {
-            if voice.phase == .recording {
-                Image(systemName: "waveform").foregroundStyle(.red)
-                Text(voice.started, style: .timer).monospacedDigit()
-                Spacer()
-                Text("Release to Edit")
-            } else {
-                ProgressView().controlSize(.small)
-                Text("Finishing transcription…")
-            }
-        }
-        .font(.subheadline)
+    private var emptyHint: String {
+        #if os(iOS)
+        String(localized: "Tap the mic to start recording")
+        #else
+        String(localized: "Hold to talk, release to edit")
+        #endif
     }
 
     private var panel: some View {
@@ -126,8 +179,8 @@ struct VoiceLayer: View {
                     .background(WorkspaceTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Voice Input").font(.headline)
-                    if voice.busy { recordingStatus }
-                    else { Text(voice.text.isEmpty ? String(localized: "Hold to talk, release to edit") : String(localized: "Ready to edit")).font(.caption).foregroundStyle(.secondary) }
+                    if voice.busy { VoiceRecordingStatus(voice: voice) }
+                    else { Text(voice.text.isEmpty ? emptyHint : String(localized: "Ready to edit")).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
                 if !voice.busy {
@@ -176,7 +229,7 @@ struct VoiceLayer: View {
             }
             HStack(spacing: 8) {
                 #if os(iOS)
-                if let session { VoiceHoldButton(voice: voice, session: session, supplement: true) }
+                if let session { VoiceRecordButton(voice: voice, session: session, supplement: true) }
                 #else
                 Text(voice.text.isEmpty ? String(localized: "Hold \(VoiceShortcut.current.label) to talk") : String(localized: "Hold \(VoiceShortcut.current.label) to add more")).font(.caption).foregroundStyle(.secondary)
                 #endif

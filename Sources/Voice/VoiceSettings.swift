@@ -106,22 +106,22 @@ struct VoiceSettings: View {
                             .workspaceButtonStyle()
                             #endif
                         }
-                        Text("Audio is sent to Volcengine while you hold the key or button. Charges may apply. The API key stays in this device’s Keychain.")
+                        Text("Audio is sent to Volcengine during recording. Charges may apply. The API key stays in this device’s Keychain.")
                             .foregroundStyle(.secondary)
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
-                Section("Hold to Talk") {
-                    #if os(macOS)
-                    shortcutControls
-                    #else
-                    Text("Hold the microphone on the terminal toolbar to talk. Release to review.")
+                #if os(macOS)
+                Section("Hold to Talk") { shortcutControls }
+                #else
+                Section("Recording") {
+                    Text("Tap the microphone on the terminal toolbar to start recording. Tap it again to stop and review.")
                     if let tryVoice {
                         Button("Save and Try Voice Input", systemImage: "waveform") { save(then: tryVoice) }
                             .foregroundStyle(WorkspaceTheme.accent)
                     }
-                    #endif
                 }
+                #endif
             }
             .formStyle(.grouped)
             .navigationTitle("Voice Input")

@@ -5,6 +5,7 @@
 "A folder can’t be placed inside itself." = "文件夹不能放入自身或子目录。";
 "API key saved. Enter a new key to replace it." = "已保存 API Key，输入可替换";
 "Add Server" = "添加服务器";
+"Add Voice" = "补充语音";
 "All Tabs (%lld)" = "全部标签，共 %lld 个";
 "Allow ErhuX to use speech recognition in Privacy & Security settings." = "请在系统隐私设置中允许 ErhuX 使用语音识别。";
 "Allow JavaScript on This Page" = "允许此页面运行 JavaScript";
@@ -12,7 +13,7 @@
 "Another window or device is using this session. Reconnecting shares the terminal and may resize the other display." = "其他窗口或设备正在使用此会话。重新连接将共享终端，可能改变对方的显示尺寸。";
 "Apple On-Device" = "Apple 本机识别";
 "Apple on-device recognition stopped. Check the language pack and Dictation settings." = "Apple 本机识别中断，请检查语言包和听写设置。";
-"Audio is sent to Volcengine while you hold the key or button. Charges may apply. The API key stays in this device’s Keychain." = "按住期间的声音会发送给火山引擎，可能产生费用。密钥仅存于本机钥匙串。";
+"Audio is sent to Volcengine during recording. Charges may apply. The API key stays in this device’s Keychain." = "录音期间的声音会发送给火山引擎，可能产生费用。密钥仅存于本机钥匙串。";
 "Authentication" = "认证";
 "Auto Refresh" = "自动刷新";
 "Back to Terminal" = "返回终端";
@@ -127,9 +128,6 @@
 "Focus Mode" = "专注阅读";
 "Hold %@ to add more" = "按住 %@ 补充";
 "Hold %@ to talk" = "按住 %@ 说话";
-"Hold the microphone on the terminal toolbar to talk. Release to review." = "按住终端工具栏的麦克风说话，松开后校对。";
-"Hold to Add More" = "按住补充语音";
-"Hold to Add" = "按住补充";
 "Hold to Talk" = "按住说话";
 "Hold to talk, release to edit" = "按住说话，松开校对";
 "Host resources %@" = "主机资源 %@";
@@ -171,6 +169,7 @@
 "No Changes" = "没有更改";
 "No Matching Files" = "没有匹配的文件";
 "No speech recognized. Press and hold to try again." = "没有识别到文字，请按住重试。";
+"No speech recognized. Tap the mic to try again." = "没有识别到文字，请轻点麦克风重试。";
 "Not Connected" = "未连接";
 "OK" = "好";
 "On-device recognition is ready." = "本机识别已就绪";
@@ -212,9 +211,9 @@
 "Reconnecting" = "正在恢复连接";
 "Recording starts immediately when you press this key, even in other shortcuts. Release to review." = "按下此键立即录音，松开后校对。用它按其他组合键时也会录音。";
 "Recording stopped because the audio upload was too slow." = "音频发送过慢，已停止录音。";
+"Recording" = "录音";
 "Refresh" = "刷新";
 "Release to Edit" = "松开后校对";
-"Release to Review" = "松开校对";
 "Rename" = "重命名";
 "Rename…" = "重命名…";
 "Replace CA Certificate" = "替换 CA 证书";
@@ -248,6 +247,8 @@
 "Special files can’t be uploaded." = "无法上传特殊文件。";
 "Speech Recognition" = "识别服务";
 "Speech is processed on this device. No API key required." = "仅在设备上识别，无需 API Key。";
+"Start Recording" = "开始录音";
+"Stop Recording" = "结束录音";
 "Switch Input Source for SPC" = "SPC 自动切换输入法";
 "Switch to Tab %lld" = "切换到标签 %lld";
 "Switching" = "切换中";
@@ -259,6 +260,10 @@
 "Take over this session and detach other clients" = "接管当前会话并分离其他客户端";
 "Take over this session?" = "接管当前会话？";
 "Taking Over" = "接管中";
+"Tap the mic again to stop" = "再点麦克风结束录音";
+"Tap the mic to start recording" = "轻点麦克风开始录音";
+"Tap the microphone on the terminal toolbar to start recording. Tap it again to stop and review." = "轻点终端工具栏的麦克风开始录音，再点一次结束录音并校对文字。";
+"Tap to stop" = "再点结束";
 "Terminal / %@" = "终端 / %@";
 "Terminal Shortcut" = "终端快捷键";
 "Terminal Status Bar" = "终端状态栏";
@@ -271,6 +276,7 @@
 "The file exceeds 20 MiB." = "文件超过 20 MiB。";
 "The image couldn’t be converted to PNG or exceeds 20 MiB." = "图片无法转换为 PNG 或超过 20 MiB。";
 "The microphone is ready. Press and hold again to speak." = "麦克风已就绪，请再次按住说话。";
+"The microphone is ready. Tap it again to start recording." = "麦克风已就绪，请再点一次麦克风开始录音。";
 "The native status bar disconnected. Reconnect to continue." = "原生状态栏连接已中断，请重新连接。";
 "The path is outside this project." = "路径不在项目内";
 "The remote connection closed." = "远端连接已关闭。";

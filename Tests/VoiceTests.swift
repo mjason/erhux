@@ -149,6 +149,33 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(voice.text, "")
     }
 
+    @MainActor func testTapStopsOnceAndIgnoresTapsWhileFinishing() async throws {
+        let voice = VoiceInput()
+        let target = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 1)
+        let (stream, sink) = VoiceAudio.makeStream()
+        voice.start(target: target, provider: Example(), audio: stream)
+        sink.yield(Data("第一段".utf8))
+        try await waitFor { voice.text == "第一段" }
+        XCTAssertFalse(voice.panelVisible)
+        voice.toggleRecording(target: target)
+        XCTAssertEqual(voice.phase, .finishing)
+        voice.toggleRecording(target: target)
+        XCTAssertEqual(voice.phase, .finishing)
+        sink.finish()
+        try await waitFor { voice.phase == .editing }
+        XCTAssertTrue(voice.canInsert(into: target))
+        XCTAssertEqual(voice.text, "最终结果")
+
+        let (append, more) = VoiceAudio.makeStream()
+        voice.start(target: target, provider: Example(), audio: append)
+        XCTAssertTrue(voice.panelVisible)
+        voice.toggleRecording(target: target)
+        XCTAssertTrue(voice.panelVisible)
+        more.finish()
+        try await waitFor { voice.phase == .editing }
+        XCTAssertEqual(voice.text, "最终结果最终结果")
+    }
+
     @MainActor func testAppleTrialHasNoKeyOrInsertionTarget() async throws {
         XCTAssertTrue(try VoiceProvider.apple.recognizer() is AppleASR)
         let voice = VoiceInput()
