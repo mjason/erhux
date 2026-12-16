@@ -44,7 +44,7 @@ struct TerminalKeyBar: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspaceRowStyle(radius: 20))
         .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
         .padding(4)
         .glassPanel(in: RoundedRectangle(cornerRadius: 24))
@@ -58,7 +58,7 @@ struct TerminalKeyBar: View {
             session.pasteAttachments {
                 guard let data = try await item.loadTransferable(type: Data.self),
                       let image = UIImage(data: data) else {
-                    throw ErhuError.server("无法读取所选图片。")
+                    throw ErhuError.server(String(localized: "Couldn’t read the selected image."))
                 }
                 return [try await ClipboardUpload.image(image)]
             }
@@ -73,54 +73,54 @@ struct TerminalKeyBar: View {
 
     private var selectionBar: some View {
         HStack(spacing: 0) {
-            key("取消", action: session.endSelection)
-            Text("双击选词，拖动调整").font(.caption).foregroundStyle(.secondary)
+            key(String(localized: "Cancel"), action: session.endSelection)
+            Text("Double-tap a word and drag to adjust").font(.caption).foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.7)
-            key("全选") { session.terminal.selectAll(nil) }
-            key("复制", action: session.copyOrSelect)
+            key(String(localized: "Select All")) { session.terminal.selectAll(nil) }
+            key(String(localized: "Copy"), action: session.copyOrSelect)
         }
     }
 
     @ViewBuilder private var clipboard: some View {
-        key("显示或隐藏键盘", icon: "keyboard") {
+        key(String(localized: "Show or Hide Keyboard"), icon: "keyboard") {
             if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
             else { _ = session.terminal.becomeFirstResponder() }
         }
-        key("选择并复制", icon: "doc.on.doc", action: session.copyOrSelect)
+        key(String(localized: "Select and Copy"), icon: "doc.on.doc", action: session.copyOrSelect)
         if session.isUploadingAttachment {
             Button(action: session.cancelAttachmentPaste) {
                 ProgressView().controlSize(.small).keySlot()
             }
-            .accessibilityLabel("正在上传，点按取消")
+            .accessibilityLabel("Uploading. Tap to cancel.")
         } else {
             Menu {
-                Button("从相册选取", systemImage: "photo") { showingPhotos = true }
-                Button("选取文件", systemImage: "folder") { showingFiles = true }
+                Button("Choose from Photos", systemImage: "photo") { showingPhotos = true }
+                Button("Choose File", systemImage: "folder") { showingFiles = true }
             } label: {
                 Image(systemName: "doc.on.clipboard").keySlot()
             } primaryAction: {
                 session.terminal.paste(nil)
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel("粘贴")
-            .accessibilityHint("长按可从相册或文件选取附件")
+            .buttonStyle(WorkspaceRowStyle(radius: 20))
+            .accessibilityLabel("Paste")
+            .accessibilityHint("Touch and hold to choose an attachment from Photos or Files.")
         }
         VoiceHoldButton(voice: voice, session: session)
     }
 
     @ViewBuilder private var commands: some View {
-        key("SPC", description: "SPC 菜单，Control D") { session.openSPC() }
+        key("SPC", description: String(localized: "SPC menu, Control D")) { session.openSPC() }
         key("Esc", description: "Escape") { session.sendKey([27]) }
         key("Tab") { session.sendKey([9]) }
         key("^C", description: "Control C") { session.sendKey([3]) }
     }
 
     @ViewBuilder private var arrows: some View {
-        key("左方向键", icon: "arrow.left", action: session.terminal.sendKeyLeft)
-        key("上方向键", icon: "arrow.up", action: session.terminal.sendKeyUp)
-        key("下方向键", icon: "arrow.down", action: session.terminal.sendKeyDown)
-        key("右方向键", icon: "arrow.right", action: session.terminal.sendKeyRight)
+        key(String(localized: "Left Arrow"), icon: "arrow.left", action: session.terminal.sendKeyLeft)
+        key(String(localized: "Up Arrow"), icon: "arrow.up", action: session.terminal.sendKeyUp)
+        key(String(localized: "Down Arrow"), icon: "arrow.down", action: session.terminal.sendKeyDown)
+        key(String(localized: "Right Arrow"), icon: "arrow.right", action: session.terminal.sendKeyRight)
     }
 
     private func key(_ label: String, icon: String? = nil, description: String? = nil,

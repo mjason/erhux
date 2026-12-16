@@ -119,4 +119,49 @@ extension View {
             background(.regularMaterial, in: shape)
         }
     }
+
+    #if os(macOS)
+    func workspaceActions<Actions: View>(@ViewBuilder _ actions: () -> Actions) -> some View {
+        VStack(spacing: 0) {
+            self
+            HStack(spacing: 10, content: actions)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    func workspaceButtonStyle(prominent: Bool = false) -> some View {
+        if #available(macOS 26, iOS 26, *) {
+            if prominent {
+                buttonStyle(.glassProminent)
+            } else {
+                buttonStyle(.glass)
+            }
+        } else if prominent {
+            buttonStyle(.borderedProminent)
+        } else {
+            buttonStyle(.bordered)
+        }
+    }
+}
+
+// Rows and keys share a surface. Keep feedback inside the existing hit area.
+struct WorkspaceRowStyle: ButtonStyle {
+    var radius: CGFloat = 8
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(.white.opacity(configuration.isPressed ? 0.13 : 0))
+            }
+            .contentShape(Rectangle())
+            #if os(iOS)
+            .hoverEffect(.highlight)
+            #endif
+    }
 }

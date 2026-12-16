@@ -41,6 +41,12 @@ struct ErhuXApp: App {
             ServerCommands(catalog: catalog)
             TerminalTabCommands()
         }
+
+        Settings {
+            MacVoiceSettings()
+                .preferredColorScheme(.dark)
+        }
+        .windowResizability(.contentSize)
         #else
         WindowGroup("ErhuX") {
             WorkspaceView()
@@ -56,7 +62,7 @@ private struct CheckForUpdatesButton: View {
     @State private var canCheckForUpdates = false
 
     var body: some View {
-        Button("检查更新…") {
+        Button("Check for Updates…") {
             updater.checkForUpdates()
         }
         .disabled(!canCheckForUpdates)
@@ -72,19 +78,19 @@ private struct ServerCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("新建终端窗口", systemImage: "macwindow.badge.plus") {
+            Button("New Terminal Window", systemImage: "macwindow.badge.plus") {
                 openWindow(id: "terminal", value: TerminalDestination(launchAction: .chooseServer))
             }
             .keyboardShortcut("n")
 
-            Menu("连接服务器", systemImage: "server.rack") {
+            Menu("Connect to Server", systemImage: "server.rack") {
                 ForEach(catalog.servers) { server in
                     Button(server.displayName, systemImage: "server.rack") {
                         openWindow(id: "terminal", value: TerminalDestination(serverID: server.id))
                     }
                 }
                 Divider()
-                Button("添加服务器", systemImage: "plus") {
+                Button("Add Server", systemImage: "plus") {
                     openWindow(id: "terminal", value: TerminalDestination(launchAction: .addServer))
                 }
             }
@@ -135,22 +141,22 @@ private struct TerminalTabCommands: Commands {
     var body: some Commands {
         let context = tabs
         let review = files
-        CommandMenu(review == nil ? "终端标签" : "文件标签") {
-            tabButton("上一个标签", target: .previous, context: context, files: review)
+        CommandMenu(review == nil ? String(localized: "Terminal Tabs") : String(localized: "File Tabs")) {
+            tabButton("Previous Tab", target: .previous, context: context, files: review)
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
-            tabButton("下一个标签", target: .next, context: context, files: review)
+            tabButton("Next Tab", target: .next, context: context, files: review)
                 .keyboardShortcut(.tab, modifiers: .control)
 
             Divider()
             ForEach(1...9, id: \.self) { number in
-                tabButton("切换到标签 \(number)", target: .number(number), context: context, files: review)
+                tabButton("Switch to Tab \(number)", target: .number(number), context: context, files: review)
                     .keyboardShortcut(KeyEquivalent(Character(String(number))))
             }
         }
     }
 
     private func tabButton(
-        _ title: String, target: TerminalTabShortcut, context: TerminalTabContext?, files: ReviewTabContext?
+        _ title: LocalizedStringKey, target: TerminalTabShortcut, context: TerminalTabContext?, files: ReviewTabContext?
     ) -> some View {
         let file = files?.tab(for: target)
         return Button(title) {

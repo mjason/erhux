@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "ErhuX 需要访问本地网络以连接你的 Erhu 服务器。";
+"NSMicrophoneUsageDescription" = "按住说话时采集声音，默认在设备上转成可编辑的文字。选择豆包后，录音会发送给火山引擎。";
+"NSSpeechRecognitionUsageDescription" = "使用 Apple 本机语音识别将你按住说话时的声音转为文字，供你校对、复制或插入终端。";

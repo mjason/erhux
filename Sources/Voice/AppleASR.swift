@@ -9,10 +9,10 @@ struct AppleASR: SpeechRecognitionProvider {
 
         var errorDescription: String? {
             switch self {
-            case .unavailable: "此设备暂不支持所选语言的本机识别。请更换语言或检查系统听写设置。"
-            case .download: "请先在语音输入设置中下载 Apple 本机识别语言包。"
-            case .permission: "请在系统隐私设置中允许 ErhuX 使用语音识别。"
-            case .failed: "Apple 本机识别中断，请检查语言包和听写设置。"
+            case .unavailable: String(localized: "On-device recognition is unavailable for this language. Choose another language or check Dictation settings.")
+            case .download: String(localized: "Download the Apple language pack in Voice Input Settings first.")
+            case .permission: String(localized: "Allow ErhuX to use speech recognition in Privacy & Security settings.")
+            case .failed: String(localized: "Apple on-device recognition stopped. Check the language pack and Dictation settings.")
             }
         }
     }

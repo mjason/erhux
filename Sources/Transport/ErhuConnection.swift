@@ -156,7 +156,7 @@ final class ErhuConnection: @unchecked Sendable {
             let timeout = DispatchWorkItem { [weak self] in
                 guard let self, self.pendingTakeover?.id == id else { return }
                 self.pendingTakeover = nil
-                self.report(.takeoverFailed("服务端没有确认接管结果。"))
+                self.report(.takeoverFailed(String(localized: "The server didn’t confirm the takeover.")))
             }
             pendingTakeover = (id, timeout)
             send(.takeover(id: id, grid: grid))
@@ -484,8 +484,8 @@ final class ErhuConnection: @unchecked Sendable {
         report(.selectingTab(nil))
         switch result.status {
         case .ok, .staleSession: break
-        case .tabNotFound: report(.tabSelectionFailed("该标签已关闭。"))
-        case .failed: report(.tabSelectionFailed("服务端未能切换标签。"))
+        case .tabNotFound: report(.tabSelectionFailed(String(localized: "This tab has closed.")))
+        case .failed: report(.tabSelectionFailed(String(localized: "The server couldn’t switch tabs.")))
         }
     }
 

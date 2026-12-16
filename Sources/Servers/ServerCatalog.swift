@@ -47,7 +47,7 @@ final class ServerCatalog {
             $0.id != server.id && $0.profile.port == server.profile.port &&
                 $0.profile.host.caseInsensitiveCompare(server.profile.host) == .orderedSame
         }) {
-            throw ErhuError.server("这个服务器地址和端口已保存，请编辑已有配置。")
+            throw ErhuError.server(String(localized: "This server address and port are already saved. Edit the existing server instead."))
         }
 
         let supplied = tokenText.trimmingCharacters(in: .whitespacesAndNewlines)

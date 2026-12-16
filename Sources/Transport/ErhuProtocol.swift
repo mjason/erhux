@@ -17,18 +17,18 @@ enum ErhuError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidProfile: "请输入主机名或 IP，以及有效的 UDP 端口。"
-        case .invalidToken: "访问令牌需要 64 个十六进制字符。"
-        case .invalidCertificate: "无法读取 CA 证书。请选用服务提供的 ca.pem 或 DER 证书。"
-        case .keychain(let status): "钥匙串操作失败（\(status)）。"
-        case .invalidFrame: "收到了格式无效的 Erhu 帧。"
-        case .unexpectedFrame: "收到了与当前连接状态不符的 Erhu 消息。"
-        case .disconnected: "远端连接已关闭。"
-        case .timeout: "连接超时。请检查服务器地址、UDP 端口和本地网络权限。"
-        case .takenOver: "会话已被另一台设备接管。可手动重新连接。"
-        case .sessionBusy: "其他窗口或设备正在使用此会话。重新连接将共享终端，可能改变对方的显示尺寸。"
-        case .resumeExpired: "会话已被接管或恢复凭据已失效，请手动重新连接。"
-        case .nativeStatusLost: "原生状态栏连接已中断，请重新连接。"
+        case .invalidProfile: String(localized: "Enter a hostname or IP address and a valid UDP port.")
+        case .invalidToken: String(localized: "The access token must contain 64 hexadecimal digits.")
+        case .invalidCertificate: String(localized: "Couldn’t read the CA certificate. Choose the server’s ca.pem or DER certificate.")
+        case .keychain(let status): String(localized: "Keychain operation failed (\(status)).")
+        case .invalidFrame: String(localized: "Received an invalid Erhu frame.")
+        case .unexpectedFrame: String(localized: "Received an unexpected Erhu message for the current connection state.")
+        case .disconnected: String(localized: "The remote connection closed.")
+        case .timeout: String(localized: "Connection timed out. Check the server address, UDP port, and local network access.")
+        case .takenOver: String(localized: "Another device took over this session. You can reconnect manually.")
+        case .sessionBusy: String(localized: "Another window or device is using this session. Reconnecting shares the terminal and may resize the other display.")
+        case .resumeExpired: String(localized: "The session was taken over or the resume credentials expired. Reconnect manually.")
+        case .nativeStatusLost: String(localized: "The native status bar disconnected. Reconnect to continue.")
         case .server(let message): message
         }
     }

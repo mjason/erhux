@@ -66,7 +66,7 @@ final class VoiceInput {
                 guard status == .authorized else { alert = AppleASR.Failure.permission.localizedDescription; return }
             }
             let granted = await AVCaptureDevice.requestAccess(for: .audio)
-            alert = granted ? "麦克风已就绪，请再次按住说话。" : VoiceError.microphone.localizedDescription
+            alert = granted ? String(localized: "The microphone is ready. Press and hold again to speak.") : VoiceError.microphone.localizedDescription
         }
     }
 
@@ -117,7 +117,7 @@ final class VoiceInput {
             } catch {
                 guard let self, self.holdID == id else { return }
                 let message = (error as? AppleASR.Failure)?.localizedDescription ??
-                    (error as? VoiceError)?.localizedDescription ?? "连接语音服务失败，请检查网络、API Key 和资源。"
+                    (error as? VoiceError)?.localizedDescription ?? String(localized: "Couldn’t connect to the voice service. Check your network, API key, and resource plan.")
                 self.complete(error: message)
             }
         }
@@ -149,7 +149,7 @@ final class VoiceInput {
     private func complete(error: String?) {
         stop()
         message = error
-        if text == base && error == nil { message = "没有识别到文字，请按住重试。" }
+        if text == base && error == nil { message = String(localized: "No speech recognized. Press and hold to try again.") }
         if text.isEmpty {
             phase = previous == .editing ? .editing : .idle
             if phase == .idle { target = nil }

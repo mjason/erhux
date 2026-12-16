@@ -31,7 +31,7 @@ struct NativeTerminalStatusBar: View {
         }
         .onChange(of: snapshot.version.epoch) { _, _ in details = nil }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("终端状态栏")
+        .accessibilityLabel("Terminal Status Bar")
     }
 
     private func row(in size: CGSize) -> some View {
@@ -69,7 +69,7 @@ struct NativeTerminalStatusBar: View {
                         Text(verbatim: metrics)
                             .monospacedDigit()
                             .foregroundStyle(WorkspaceTheme.secondary)
-                            .accessibilityLabel("主机资源 \(metrics)")
+                            .accessibilityLabel("Host resources \(metrics)")
                     }
                     if size.width >= 460 { spcButton(height: size.height) }
                     #endif
@@ -111,7 +111,7 @@ struct NativeTerminalStatusBar: View {
         }
         .menuOrder(.fixed)
         .disabled(session.selectingTabID != nil)
-        .accessibilityLabel("全部标签，共 \(snapshot.tabs.count) 个")
+        .accessibilityLabel("All Tabs (\(snapshot.tabs.count))")
     }
     #endif
 
@@ -145,7 +145,7 @@ struct NativeTerminalStatusBar: View {
             #if os(iOS)
             .frame(minWidth: 44, maxWidth: maxWidth, minHeight: height - 10, maxHeight: height - 10)
             .fixedSize(horizontal: true, vertical: false)
-            .background(selected ? WorkspaceTheme.accent.opacity(0.23) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+            .background(selected ? WorkspaceTheme.accent.opacity(0.23) : Color.clear, in: Capsule())
             .foregroundStyle(selected ? WorkspaceTheme.text : WorkspaceTheme.secondary)
             #else
             .frame(minWidth: 44, maxWidth: maxWidth, minHeight: height - 4, maxHeight: height - 4)
@@ -159,12 +159,12 @@ struct NativeTerminalStatusBar: View {
         .disabled(session.selectingTabID != nil)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(selecting ? "切换中" : description)
+        .accessibilityValue(selecting ? String(localized: "Switching") : description)
         .help(description.isEmpty ? title : "\(title) · \(description)")
         .contextMenu {
-            Button("标签详情", systemImage: "info.circle") { details = .tab(tab.id) }
+            Button("Tab Details", systemImage: "info.circle") { details = .tab(tab.id) }
             if let path = tab.cwd {
-                Button("复制完整路径", systemImage: "doc.on.doc") {
+                Button("Copy Full Path", systemImage: "doc.on.doc") {
                     TerminalSession.copyText(path)
                 }
             }
@@ -186,13 +186,13 @@ struct NativeTerminalStatusBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("打开 SPC 菜单")
-        .help("打开 SPC 菜单（Ctrl-D）")
+        .accessibilityLabel("Open SPC Menu")
+        .help("Open SPC Menu (Ctrl-D)")
     }
 
     private func connectionButton(height: CGFloat, width: CGFloat) -> some View {
         let summary = [snapshot.session, session.statusLabel, session.renderer, snapshot.metrics ?? "",
-                       session.isUploadingAttachment ? "正在上传附件" : ""]
+                       session.isUploadingAttachment ? String(localized: "Uploading Attachment") : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return Button {
             details = .connection
@@ -240,7 +240,7 @@ struct NativeTerminalStatusBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("连接详情")
+        .accessibilityLabel("Connection Details")
         .accessibilityValue(summary)
         .help(summary)
     }
@@ -277,7 +277,7 @@ struct NativeTerminalStatusBar: View {
                 if !session.renderer.isEmpty { Label(session.renderer, systemImage: "cpu") }
                 if let metrics = snapshot.metrics { Label(metrics, systemImage: "chart.bar.xaxis") }
                 if session.isUploadingAttachment {
-                    ProgressView("正在上传附件").controlSize(.small)
+                    ProgressView("Uploading Attachment").controlSize(.small)
                 }
             }
         case .tab(let id):
@@ -446,10 +446,10 @@ private extension NativeStatusSnapshot.Activity {
     var description: String? {
         let label: String
         switch state {
-        case .working: label = "工作中"
-        case .blocked: label = "等待操作"
-        case .done: label = "已完成"
-        case .error: label = "出错"
+        case .working: label = String(localized: "Working")
+        case .blocked: label = String(localized: "Waiting for Input")
+        case .done: label = String(localized: "Completed")
+        case .error: label = String(localized: "Error")
         case nil: return nil
         }
         let percentage = progress.map { "\($0.formatted(.percent.scale(1)))" }

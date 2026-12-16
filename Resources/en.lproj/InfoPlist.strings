@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "ErhuX connects to your Erhu server on the local network.";
+"NSMicrophoneUsageDescription" = "Hold to talk and convert speech to editable text on your device. If you select Doubao, audio is sent to Volcengine.";
+"NSSpeechRecognitionUsageDescription" = "ErhuX uses Apple on-device speech recognition to transcribe your speech for editing, copying, or inserting into the terminal.";

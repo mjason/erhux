@@ -13,12 +13,12 @@ enum VoiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidResponse: "无法解析识别结果，请检查语音服务配置。"
-        case .rejected(let code): "豆包识别失败（\(code)），请检查密钥和已开通的资源。"
-        case .microphone: "无法使用麦克风，请检查系统权限和输入设备。"
-        case .backlog: "音频发送过慢，已停止录音。"
-        case .timeout: "等待语音识别结果超时。"
-        case .interrupted: "语音识别中断，已保留收到的文字。"
+        case .invalidResponse: String(localized: "Couldn’t read the transcript. Check your voice service settings.")
+        case .rejected(let code): String(localized: "Doubao recognition failed (\(code)). Check your API key and resource plan.")
+        case .microphone: String(localized: "Microphone unavailable. Check microphone access and your input device.")
+        case .backlog: String(localized: "Recording stopped because the audio upload was too slow.")
+        case .timeout: String(localized: "Timed out waiting for the transcript.")
+        case .interrupted: String(localized: "Recognition stopped. The transcript so far has been kept.")
         }
     }
 }

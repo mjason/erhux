@@ -8,7 +8,7 @@ struct VoiceRestoreButton: View {
         Button { voice.restore() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "waveform")
-                if !compact { Text("语音草稿") }
+                if !compact { Text("Voice Draft") }
                 Image(systemName: "chevron.up").font(.caption2)
             }
             .lineLimit(1)
@@ -20,8 +20,8 @@ struct VoiceRestoreButton: View {
             .background(WorkspaceTheme.accent.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("继续编辑语音草稿")
-        .help("继续编辑语音草稿")
+        .accessibilityLabel("Resume Editing Voice Draft")
+        .help("Resume Editing Voice Draft")
     }
 }
 
@@ -36,10 +36,20 @@ struct VoiceHoldButton: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: down ? "mic.fill" : "mic")
-            if supplement { Text(down ? "松开校对" : (voice.text.isEmpty ? "按住说话" : "按住补充")).font(.subheadline) }
+            if supplement { Text(down ? String(localized: "Release to Review") : (voice.text.isEmpty ? String(localized: "Hold to Talk") : String(localized: "Hold to Add"))).font(.subheadline) }
         }
         .foregroundStyle(down ? Color.red : WorkspaceTheme.accent)
-        .frame(minWidth: 44, minHeight: 44)
+        .padding(.horizontal, supplement ? 14 : 0)
+        .frame(minWidth: 44, maxWidth: supplement ? nil : .infinity, minHeight: supplement ? 44 : 48)
+        .background {
+            if supplement {
+                if #available(iOS 26, *) {
+                    Capsule().fill(.clear).glassEffect(.regular.interactive(), in: Capsule())
+                } else {
+                    Capsule().fill(.quaternary)
+                }
+            }
+        }
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
             .updating($down) { _, current, _ in current = true }
@@ -51,7 +61,7 @@ struct VoiceHoldButton: View {
             .onEnded { _ in end() })
         .onChange(of: down) { _, pressed in if !pressed { end() } }
         .onDisappear { end() }
-        .accessibilityLabel(supplement ? "按住补充语音" : "按住说话")
+        .accessibilityLabel(supplement ? String(localized: "Hold to Add More") : String(localized: "Hold to Talk"))
     }
 
     private func end() {
@@ -64,7 +74,7 @@ struct VoiceHoldButton: View {
 
 struct VoiceLayer: View {
     let voice: VoiceInput
-    let session: TerminalSession
+    let session: TerminalSession?
     @State private var confirmDiscard = false
 
     var body: some View {
@@ -98,10 +108,10 @@ struct VoiceLayer: View {
                 Image(systemName: "waveform").foregroundStyle(.red)
                 Text(voice.started, style: .timer).monospacedDigit()
                 Spacer()
-                Text("松开后校对")
+                Text("Release to Edit")
             } else {
                 ProgressView().controlSize(.small)
-                Text("正在确认最后一句…")
+                Text("Finishing transcription…")
             }
         }
         .font(.subheadline)
@@ -115,22 +125,22 @@ struct VoiceLayer: View {
                     .frame(width: 36, height: 36)
                     .background(WorkspaceTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("语音输入").font(.headline)
+                    Text("Voice Input").font(.headline)
                     if voice.busy { recordingStatus }
-                    else { Text(voice.text.isEmpty ? "按住说话，松开校对" : "已识别，可编辑").font(.caption).foregroundStyle(.secondary) }
+                    else { Text(voice.text.isEmpty ? String(localized: "Hold to talk, release to edit") : String(localized: "Ready to edit")).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
                 if !voice.busy {
-                    headerButton("minus", "最小化，保留草稿", action: voice.minimize)
+                    headerButton("minus", String(localized: "Minimize and Keep Draft"), action: voice.minimize)
                 }
-                headerButton("xmark", voice.busy ? "取消本段录音" : "关闭") {
+                headerButton("xmark", voice.busy ? String(localized: "Cancel This Recording") : String(localized: "Close")) {
                     if voice.busy { voice.cancelHold() }
                     else if voice.text.isEmpty { voice.discard() }
                     else { confirmDiscard = true }
                 }
-                .confirmationDialog("放弃语音草稿？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                    Button("放弃草稿", role: .destructive, action: voice.discard)
-                    Button("取消", role: .cancel) {}
+                .confirmationDialog("Discard this voice draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                    Button("Discard Draft", role: .destructive, action: voice.discard)
+                    Button("Cancel", role: .cancel) {}
                 }
             }
             VStack(spacing: 0) {
@@ -145,14 +155,14 @@ struct VoiceLayer: View {
                 }
                 .frame(minHeight: 52, idealHeight: 148, maxHeight: 180)
                 HStack {
-                    if voice.target == nil { Text("试用 · 仅复制") }
-                    else if voice.target == session.voiceTarget, let target = voice.target {
-                        Text("终端 / \(target.session)").lineLimit(1).truncationMode(.middle)
+                    if voice.target == nil { Text("Tryout · Copy Only") }
+                    else if voice.target == session?.voiceTarget, let target = voice.target {
+                        Text("Terminal / \(target.session)").lineLimit(1).truncationMode(.middle)
                     } else {
-                        Text("请回到原连接和标签后插入").foregroundStyle(.orange)
+                        Text("Return to the original session and tab to insert.").foregroundStyle(.orange)
                     }
                     Spacer()
-                    Text("\(voice.text.count) 字").monospacedDigit()
+                    Text("Characters: \(voice.text.count)").monospacedDigit()
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 14).padding(.bottom, 10)
@@ -162,54 +172,56 @@ struct VoiceLayer: View {
             if let message = voice.message {
                 Text(message).font(.caption).foregroundStyle(.orange)
             } else if voice.insertion != voice.text {
-                Text("插入时换行与制表符转为空格，并移除控制字符。复制保留原文。").font(.caption)
+                Text("Insert replaces line breaks and tabs with spaces and removes control characters. Copy keeps the original text.").font(.caption)
             }
             HStack(spacing: 8) {
                 #if os(iOS)
-                VoiceHoldButton(voice: voice, session: session, supplement: true)
+                if let session { VoiceHoldButton(voice: voice, session: session, supplement: true) }
                 #else
-                Text(voice.text.isEmpty ? "按住 \(VoiceShortcut.current.label) 说话" : "按住 \(VoiceShortcut.current.label) 补充").font(.caption).foregroundStyle(.secondary)
+                Text(voice.text.isEmpty ? String(localized: "Hold \(VoiceShortcut.current.label) to talk") : String(localized: "Hold \(VoiceShortcut.current.label) to add more")).font(.caption).foregroundStyle(.secondary)
                 #endif
                 Spacer(minLength: 0)
                 Button {
                     TerminalSession.copyText(voice.text)
-                    voice.message = "已复制"
+                    voice.message = String(localized: "Copied")
                 } label: {
-                    Label("复制", systemImage: "doc.on.doc")
+                    Label("Copy", systemImage: "doc.on.doc")
                 }
-                .buttonStyle(.bordered)
+                .workspaceButtonStyle()
                 .disabled(voice.busy || voice.text.isEmpty)
-                if voice.target != nil {
-                    Button("插入终端") {
+                if let session, voice.target != nil {
+                    Button("Insert in Terminal") {
                         guard voice.canInsert(into: session.voiceTarget) else { return }
                         session.terminal.pasteText(voice.insertion)
                         voice.discard()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(WorkspaceTheme.accent)
-                    .foregroundStyle(.black)
+                    .workspaceButtonStyle(prominent: true)
                     .disabled(!voice.canInsert(into: session.voiceTarget))
                 }
             }
+            .buttonBorderShape(.capsule)
+            #if os(macOS)
             .controlSize(.large)
+            #else
+            .controlSize(.regular)
+            #endif
         }
         .padding(16)
         .frame(maxWidth: 536)
-        .background(Color(white: 0.155), in: RoundedRectangle(cornerRadius: 23))
-        .overlay(RoundedRectangle(cornerRadius: 23).stroke(.white.opacity(0.14)))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
         .shadow(color: .black.opacity(0.32), radius: 26, y: 12)
     }
 
     private func headerButton(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .frame(width: 36, height: 36)
-                .background(.white.opacity(0.08), in: Circle())
-                .contentShape(Rectangle())
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 18, height: 18)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .workspaceButtonStyle()
         .help(title)
     }
 }

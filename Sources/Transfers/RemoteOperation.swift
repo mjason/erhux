@@ -72,7 +72,7 @@ final class RemoteOperation: Identifiable, Sendable {
                 }
                 tasks.addTask {
                     try await Task.sleep(for: .seconds(110))
-                    throw ErhuError.server("操作请求已过期。")
+                    throw ErhuError.server(String(localized: "The request expired."))
                 }
                 defer { tasks.cancelAll() }
                 return try await tasks.next() ?? .reject
@@ -110,12 +110,12 @@ final class RemoteOperation: Identifiable, Sendable {
             try await FileTransfer.download(offer.name, into: folder, from: stream) { [update] in
                 update.yield(.progress($0))
             }
-            return "已下载 \(offer.displayName)"
+            return String(localized: "Downloaded \(offer.displayName)")
         case (.put, .upload(let url)):
             try await FileTransfer.upload(url, to: stream) { [update] in
                 update.yield(.progress($0))
             }
-            return "已上传 \(url.lastPathComponent)"
+            return String(localized: "Uploaded \(url.lastPathComponent)")
         case (.preview, .preview):
             try await PreviewBridge.run(entry: offer.name, stream: stream) { [update] in
                 update.yield(.preview($0))

@@ -17,7 +17,7 @@ struct VoiceEditor: UIViewRepresentable {
         view.text = voice.text
         view.selectedRange = voice.selection
         view.delegate = context.coordinator
-        view.accessibilityLabel = "语音草稿"
+        view.accessibilityLabel = String(localized: "Voice Draft")
         let focus = voice.restoreFocus
         DispatchQueue.main.async { [weak view] in
             guard let view, view.window != nil else { return }
@@ -67,7 +67,7 @@ struct VoiceEditor: NSViewRepresentable {
         view.textContainerInset = NSSize(width: 9, height: 12)
         view.string = voice.text
         view.setSelectedRange(voice.selection)
-        view.setAccessibilityLabel("语音草稿")
+        view.setAccessibilityLabel(String(localized: "Voice Draft"))
         view.delegate = context.coordinator
         DispatchQueue.main.async { [weak view] in
             guard let view, let window = view.window, window.isKeyWindow else { return }

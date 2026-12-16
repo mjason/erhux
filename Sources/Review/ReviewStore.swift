@@ -19,7 +19,7 @@ struct ReviewRemote: Sendable {
         _ op: String, _ path: String = "", base: String = "HEAD",
         port: UInt16 = 0, previous: String = "", original: Data = Data(), replacement: Data = Data()
     ) async throws -> Data {
-        guard #available(macOS 26, iOS 26, *) else { throw ErhuError.server("代码审阅需要系统 26 或更新版本") }
+        guard #available(macOS 26, iOS 26, *) else { throw ErhuError.server(String(localized: "Code review requires macOS 26 or iOS 26 or later.")) }
         let request = Request(
             client: client, op: op, cwd: root, path: path, base: base, previous: previous, original: original.count,
             port: port)
@@ -83,10 +83,16 @@ struct ReviewNode: Identifiable {
     }
 }
 
-enum ReviewMode: String, CaseIterable {
-    case source = "源码"
-    case preview = "预览"
-    case diff = "差异"
+enum ReviewMode: CaseIterable, Hashable {
+    case source, preview, diff
+
+    var title: String {
+        switch self {
+        case .source: String(localized: "Source")
+        case .preview: String(localized: "Preview")
+        case .diff: String(localized: "Diff")
+        }
+    }
 }
 
 struct ReviewTab: Hashable {
@@ -109,7 +115,7 @@ struct ReviewTab: Hashable {
     func qualifier(among tabs: [Self]) -> String? {
         let others = tabs.filter { $0 != self && $0.name == name }
         guard !others.isEmpty else { return nil }
-        if port != 0 { return "预览" }
+        if port != 0 { return String(localized: "Preview") }
         let parents = path.split(separator: "/").dropLast()
         for depth in 1...max(1, parents.count) {
             let suffix = parents.suffix(depth)
@@ -217,7 +223,7 @@ final class ReviewStore {
             }
         }
     }
-    var baseName: String { base == "HEAD" ? "工作区" : base == "last" ? "上次提交" : "本轮修改" }
+    var baseName: String { base == "HEAD" ? String(localized: "Working Tree") : base == "last" ? String(localized: "Last Commit") : String(localized: "Since Checkpoint") }
     var visible: [ReviewNode] {
         var map = children
         if onlyChanges {
@@ -344,7 +350,7 @@ final class ReviewStore {
                     path.hasPrefix("/")
                     ? path : (initialDirectory.isEmpty ? remote.root : initialDirectory) + "/" + path
                 let normalized = (absolute as NSString).standardizingPath
-                guard normalized.hasPrefix(remote.root + "/") else { throw ErhuError.server("路径不在项目内") }
+                guard normalized.hasPrefix(remote.root + "/") else { throw ErhuError.server(String(localized: "The path is outside this project.")) }
                 open(String(normalized.dropFirst(remote.root.count + 1)), preferDiff: false)
             } else if port != 0 && newBase == nil {
                 revision = UUID()
@@ -362,7 +368,7 @@ final class ReviewStore {
         } catch {
             guard token == epoch else { return }
             if case ErhuError.server("服务端未设置 ERHU_WORKSPACE_ROOT") = error {
-                self.error = "请升级 Erhu 服务端以自动使用当前终端目录。旧版需设置 ERHU_WORKSPACE_ROOT。"
+                self.error = String(localized: "Update the Erhu server to use the current terminal directory automatically. Older versions require ERHU_WORKSPACE_ROOT.")
             } else {
                 self.error = error.localizedDescription
             }
@@ -496,16 +502,15 @@ final class ReviewStore {
                 try Task.checkCancellation()
                 if op != "diff" { cache.setObject(data as NSData, forKey: key, cost: data.count) }
                 if value == .diff && binary && op == "read" {
-                    source =
-                        "新增二进制文件 · "
-                        + ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+                    let size = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+                    source = String(localized: "New binary file · \(size)")
                     diff = ReviewDiff("")
                 } else if value != .preview || !binary {
                     guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
-                        throw ErhuError.server("无法按 UTF-8 文本打开")
+                        throw ErhuError.server(String(localized: "Couldn’t open the file as UTF-8 text."))
                     }
                     if value == .diff {
-                        guard data.count < 3 << 20 else { throw ErhuError.server("差异超过 3 MiB，请切换到源码查看。") }
+                        guard data.count < 3 << 20 else { throw ErhuError.server(String(localized: "The diff exceeds 3 MiB. Switch to Source to view the file.")) }
                         let task = Task.detached { ReviewDiff(text, untracked: op != "diff") }
                         let result = await withTaskCancellationHandler {
                             await task.value
@@ -539,7 +544,7 @@ final class ReviewStore {
         defer { saving = false }
         do {
             let text = draft
-            guard text.utf8.count <= 2 << 20 else { throw ErhuError.server("编辑内容超过 2 MiB") }
+            guard text.utf8.count <= 2 << 20 else { throw ErhuError.server(String(localized: "The edited file exceeds 2 MiB.")) }
             _ = try await remote.fetch("save", file, original: bytes, replacement: Data(text.utf8))
             editing = false
             bytes = Data(text.utf8)

@@ -5,7 +5,7 @@ enum TransferPath {
     static func validateName(_ bytes: Data) throws {
         guard !bytes.isEmpty, bytes.count <= 255, !bytes.contains(0), !bytes.contains(47),
               bytes != Data([46]), bytes != Data([46, 46]) else {
-            throw ErhuError.server("服务器提供了无效的文件名。")
+            throw ErhuError.server(String(localized: "The server provided an invalid filename."))
         }
     }
 
@@ -203,7 +203,7 @@ enum FileTransfer {
                 }
             }
         default:
-            throw ErhuError.server("无法上传特殊文件。")
+            throw ErhuError.server(String(localized: "Special files can’t be uploaded."))
         }
     }
 

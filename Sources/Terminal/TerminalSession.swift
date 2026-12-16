@@ -69,11 +69,11 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
         var label: String {
             switch self {
-            case .idle: "未连接"
-            case .connecting: "正在连接"
-            case .attached: "已连接"
-            case .disconnecting: "正在分离"
-            case .failed: "连接中断"
+            case .idle: String(localized: "Not Connected")
+            case .connecting: String(localized: "Connecting")
+            case .attached: String(localized: "Connected")
+            case .disconnecting: String(localized: "Detaching")
+            case .failed: String(localized: "Connection Lost")
             }
         }
     }
@@ -117,7 +117,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     var statusLabel: String {
         #if os(iOS)
-        if recovering { return "正在恢复连接" }
+        if recovering { return String(localized: "Reconnecting") }
         #endif
         return takeoverNotice ?? state.label
     }
@@ -150,7 +150,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         lastSession = window.session
         lastTab = window.tab
         guard let id = window.resumeID, id.count == 16 else {
-            state = .failed("请手动重新连接此会话。")
+            state = .failed(String(localized: "Reconnect to this session manually."))
             return
         }
         resumeID = id
@@ -407,7 +407,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             takingOver = false
             terminal.scroll(toPosition: 1)
             terminal.requestRedraw()
-            takeoverNotice = detached == 0 ? "已接管" : "已接管 · 已分离 \(detached) 台"
+            takeoverNotice = detached == 0 ? String(localized: "Session Taken Over") : String(localized: "Session Taken Over · Clients Detached: \(detached)")
             takeoverNoticeTask?.cancel()
             takeoverNoticeTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(4))
@@ -427,9 +427,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             case 0 where state == .disconnecting:
                 state = .idle
             case 0:
-                state = .failed("远端终端已结束连接。")
+                state = .failed(String(localized: "The remote terminal closed the connection."))
             default:
-                state = .failed("远端终端退出（\(code)）。")
+                state = .failed(String(localized: "The remote terminal exited with code \(code)."))
             }
             finish()
         case .failed(let error):
@@ -517,7 +517,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             let png = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff)
                 .flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
             guard let png else {
-                attachmentPasteError = "无法读取剪贴板图片。"
+                attachmentPasteError = String(localized: "Couldn’t read the clipboard image.")
                 return true
             }
             uploads = [.screenshot(png)]
@@ -536,7 +536,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func pasteAttachments(_ load: @escaping @MainActor () async throws -> [ClipboardUpload]) {
         guard let connection, state == .attached, !closing else {
-            attachmentPasteError = "请先连接 Erhu 会话。"
+            attachmentPasteError = String(localized: "Connect to an Erhu session first.")
             return
         }
         guard selectingTabID == nil, attachmentPasteTask == nil else {
@@ -547,7 +547,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         }
         failedUploads.removeAll()
         guard #available(macOS 26, iOS 26, *) else {
-            attachmentPasteError = "粘贴附件需要 macOS 26 或 iOS 26 及更新版本。"
+            attachmentPasteError = String(localized: "Pasting attachments requires macOS 26 or iOS 26 or later.")
             return
         }
         attachmentPasteTask = Task { [weak self] in

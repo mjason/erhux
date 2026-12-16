@@ -24,7 +24,7 @@ struct ReviewDiff {
             offset += value.utf16.count + 1
         }
         if untracked {
-            header("@@ 新文件 @@")
+            header(String(localized: "@@ New File @@"))
             right = 1
         }
         let lines = patch.replacingOccurrences(of: "\r\n", with: "\n").split(

@@ -7,8 +7,8 @@ enum ReviewMetrics {
     static let rowHeight: CGFloat = 26
     #else
     static let hit: CGFloat = 44
-    static let control: CGFloat = 36
-    static let rowHeight: CGFloat = 40
+    static let control: CGFloat = 44
+    static let rowHeight: CGFloat = 44
     #endif
     static let accent = WorkspaceTheme.accent
 }
@@ -23,16 +23,16 @@ extension View {
             let name = (path as NSString).lastPathComponent
             contextMenu {
                 Section {
-                    Button(directory ? "复制目录名" : "复制文件名", systemImage: "doc.on.doc") {
+                    Button(directory ? String(localized: "Copy Folder Name") : String(localized: "Copy File Name"), systemImage: "doc.on.doc") {
                         TerminalSession.copyText(name)
                     }
                     if name != path {
-                        Button("复制相对路径", systemImage: "folder") {
+                        Button("Copy Relative Path", systemImage: "folder") {
                             TerminalSession.copyText(path)
                         }
                     }
                     if let project {
-                        Button("复制绝对路径", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                        Button("Copy Absolute Path", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
                             TerminalSession.copyText(project.absolutePath(for: path))
                         }
                     }
@@ -80,7 +80,7 @@ struct ReviewSwitchItem: ToolbarContent {
         }
         #endif
         ToolbarItem(placement: .primaryAction) {
-            let title = reviewing ? "返回终端" : "代码审阅"
+            let title = reviewing ? String(localized: "Back to Terminal") : String(localized: "Code Review")
             Button(action: action) {
                 Image(systemName: reviewing ? "terminal" : "chevron.left.forwardslash.chevron.right")
                     .frame(width: ReviewMetrics.hit - 12, height: ReviewMetrics.control - 8)
@@ -101,7 +101,7 @@ struct ReviewToolStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: kind == .segment ? 7 : 9, style: .continuous)
+        let shape = Capsule()
         let highlighted = hovering || configuration.isPressed
         configuration.label
             .font(.system(size: 15, weight: .medium))
@@ -142,7 +142,7 @@ struct ReviewSegments<Value: Hashable>: View {
                     .frame(height: ReviewMetrics.control - 6)
                     .background {
                         if selection == value {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            Capsule()
                                 .fill(ReviewMetrics.accent.opacity(0.16))
                                 .matchedGeometryEffect(id: "selection", in: indicator)
                         }
@@ -154,7 +154,7 @@ struct ReviewSegments<Value: Hashable>: View {
             }
         }
         .padding(.horizontal, 3)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .glassPanel(in: Capsule())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.17), value: selection)
     }
 }
@@ -195,8 +195,8 @@ struct ReviewSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14)).foregroundStyle(.secondary)
-                        .frame(width: 26, height: ReviewMetrics.control).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("清空" + title)
+                        .frame(width: ReviewMetrics.control, height: ReviewMetrics.control).contentShape(Rectangle())
+                }.buttonStyle(WorkspaceRowStyle(radius: 22)).accessibilityLabel("Clear \(title)")
             }
         }
         .padding(.leading, 10).padding(.trailing, 5)

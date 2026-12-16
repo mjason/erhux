@@ -14,14 +14,14 @@ enum ClipboardUpload: Sendable {
         switch self {
         case .screenshot(let png):
             guard !png.isEmpty, png.count <= Self.maxBytes else {
-                throw ErhuError.server("截图为空或超过 20 MiB。")
+                throw ErhuError.server(String(localized: "The screenshot is empty or exceeds 20 MiB."))
             }
             return ErhuFrame(kind: .clipboardUpload, payload: token)
         case .file(let url):
             let name = url.lastPathComponent
             guard !name.isEmpty, name.utf8.count <= 255, name != ".", name != "..",
                   !name.contains("/"), !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-                throw ErhuError.server("剪贴板文件名无效。")
+                throw ErhuError.server(String(localized: "Invalid clipboard filename."))
             }
             var payload = token
             payload.append(contentsOf: name.utf8)
@@ -43,10 +43,10 @@ enum ClipboardUpload: Sendable {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard values.isRegularFile == true else {
-                throw ErhuError.server("剪贴板上传只支持普通文件。")
+                throw ErhuError.server(String(localized: "Only regular files can be uploaded from the clipboard."))
             }
             guard let size = values.fileSize, size <= Self.maxBytes else {
-                throw ErhuError.server("文件超过 20 MiB。")
+                throw ErhuError.server(String(localized: "The file exceeds 20 MiB."))
             }
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
@@ -55,7 +55,7 @@ enum ClipboardUpload: Sendable {
                 try Task.checkCancellation()
                 bytesSent += chunk.count
                 guard bytesSent <= Self.maxBytes else {
-                    throw ErhuError.server("文件超过 20 MiB。")
+                    throw ErhuError.server(String(localized: "The file exceeds 20 MiB."))
                 }
                 try await stream.send(.data, chunk)
             }
@@ -103,7 +103,7 @@ extension ClipboardUpload {
     nonisolated static func image(_ image: UIImage) async throws -> ClipboardUpload {
         try Task.checkCancellation()
         guard let data = image.pngData(), !data.isEmpty, data.count <= maxBytes else {
-            throw ErhuError.server("图片无法转换为 PNG 或超过 20 MiB。")
+            throw ErhuError.server(String(localized: "The image couldn’t be converted to PNG or exceeds 20 MiB."))
         }
         return .screenshot(data)
     }

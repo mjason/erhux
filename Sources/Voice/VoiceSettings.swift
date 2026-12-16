@@ -7,8 +7,8 @@ enum VoiceProvider: String, CaseIterable {
 
     var name: String {
         switch self {
-        case .apple: "Apple 本机识别"
-        case .doubao: "火山引擎 · 豆包实时识别 2.0"
+        case .apple: String(localized: "Apple On-Device")
+        case .doubao: String(localized: "Volcengine · Doubao ASR 2.0")
         }
     }
 
@@ -61,7 +61,11 @@ enum VoiceProvider: String, CaseIterable {
 
 struct VoiceSettings: View {
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    let trial: VoiceInput
+    #else
     let tryVoice: (() -> Void)?
+    #endif
     @State private var language = AppleASR.language
     @State private var provider = VoiceProvider.selected
     @State private var concurrent = UserDefaults.standard.bool(forKey: "voice.doubao.concurrent")
@@ -72,64 +76,65 @@ struct VoiceSettings: View {
     #if os(macOS)
     @State private var shortcut = VoiceShortcut.current
     @State private var listening = false
+    @State private var invalidShortcut = false
     #endif
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("识别服务") {
-                    Picker("提供商", selection: $provider) {
+                Section("Speech Recognition") {
+                    Picker("Provider", selection: $provider) {
                         ForEach(VoiceProvider.allCases, id: \.self) { Text($0.name).tag($0) }
                     }
                     if provider == .apple {
                         AppleVoiceOptions(language: $language)
                     } else {
-                        Picker("资源", selection: $concurrent) {
-                            Text("小时版").tag(false)
-                            Text("并发版").tag(true)
+                        Picker("Plan", selection: $concurrent) {
+                            Text("Hourly").tag(false)
+                            Text("Concurrent").tag(true)
                         }
-                        SecureField(saved && !remove ? "已保存 API Key，输入可替换" : "火山引擎语音 API Key", text: $key)
+                        SecureField(saved && !remove ? String(localized: "API key saved. Enter a new key to replace it.") : String(localized: "Volcengine Speech API Key"), text: $key)
                             .autocorrectionDisabled()
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             #endif
                         if saved && key.isEmpty {
-                            Button(remove ? "撤销删除" : "删除已保存的密钥", role: remove ? nil : .destructive) {
+                            Button(remove ? String(localized: "Undo Deletion") : String(localized: "Delete Saved Key"), role: remove ? nil : .destructive) {
                                 remove.toggle()
                             }
+                            #if os(macOS)
+                            .workspaceButtonStyle()
+                            #endif
                         }
-                        Text("按住期间的声音会发送给火山引擎，可能产生费用。密钥仅存于本机钥匙串。")
+                        Text("Audio is sent to Volcengine while you hold the key or button. Charges may apply. The API key stays in this device’s Keychain.")
                             .foregroundStyle(.secondary)
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
-                Section("按住说话") {
+                Section("Hold to Talk") {
                     #if os(macOS)
-                    LabeledContent("终端快捷键") {
-                        Button(listening ? "请按组合键…" : shortcut.label) { listening.toggle() }
-                            .background(VoiceKeyMonitor { event in
-                                guard listening, event.type == .keyDown else { return false }
-                                if event.keyCode == 53 { listening = false }
-                                else if let candidate = VoiceShortcut(event) { shortcut = candidate; listening = false }
-                                return true
-                            })
-                        Button("恢复默认") { shortcut = .standard; listening = false }
-                    }
-                    Text("使用 Control 或 Option 搭配字母、数字或空格，可加 Shift。按 Esc 取消设置。")
+                    shortcutControls
                     #else
-                    Text("按住终端工具栏的麦克风说话，松开后校对。")
-                    #endif
+                    Text("Hold the microphone on the terminal toolbar to talk. Release to review.")
                     if let tryVoice {
-                        Button("保存并试用语音输入", systemImage: "waveform") { save(then: tryVoice) }
+                        Button("Save and Try Voice Input", systemImage: "waveform") { save(then: tryVoice) }
+                            .foregroundStyle(WorkspaceTheme.accent)
                     }
+                    #endif
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("语音输入")
+            .navigationTitle("Voice Input")
+            #if os(iOS)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { save() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }.workspaceButtonStyle(prominent: true)
+                }
             }
+            #else
+            .workspaceActions { settingsActions }
+            #endif
             .onChange(of: provider, initial: true) { _, provider in
                 key = ""
                 remove = false
@@ -140,14 +145,98 @@ struct VoiceSettings: View {
             }
         }
         #if os(macOS)
-        .frame(width: 500, height: 490)
+        .frame(width: 530, height: 466)
+        .onDisappear {
+            listening = false
+            invalidShortcut = false
+            shortcut = .current
+            provider = .selected
+            language = AppleASR.language
+            concurrent = UserDefaults.standard.bool(forKey: "voice.doubao.concurrent")
+            remove = false
+            error = nil
+            key = ""
+        }
         #endif
     }
+
+    #if os(macOS)
+    @ViewBuilder private var settingsActions: some View {
+        if trial.phase == .minimized {
+            Button("Voice Draft", systemImage: "waveform", action: trial.restore)
+                .workspaceButtonStyle()
+        } else {
+            Button("Save and Try Voice Input", systemImage: "waveform") {
+                save { trial.tryVoice() }
+            }
+            .workspaceButtonStyle()
+        }
+        Spacer()
+        Button("Cancel") { dismiss() }
+            .workspaceButtonStyle()
+            .keyboardShortcut(.cancelAction)
+        Button("Save") { save() }
+            .workspaceButtonStyle(prominent: true)
+            .keyboardShortcut(.defaultAction)
+    }
+
+    @ViewBuilder private var shortcutControls: some View {
+        Picker("Terminal Shortcut", selection: Binding(
+            get: { shortcut.modifier },
+            set: { key in
+                shortcut = key.map(VoiceShortcut.init(modifier:)) ?? .standard
+                listening = false
+                invalidShortcut = false
+            }
+        )) {
+            Text("Key Combination").tag(nil as VoiceModifier?)
+            Divider()
+            ForEach(VoiceModifier.allCases, id: \.self) { key in
+                Text(key.title).tag(Optional(key))
+            }
+        }
+        if shortcut.modifier == nil {
+            LabeledContent("Change Shortcut") {
+                Button(listening ? String(localized: "Press a Shortcut…") : shortcut.label) {
+                    listening.toggle()
+                    invalidShortcut = false
+                }
+                .workspaceButtonStyle()
+                .buttonBorderShape(.capsule)
+                .background(VoiceKeyMonitor { event in
+                    guard listening, event.type == .keyDown else { return false }
+                    if event.keyCode == 53 { listening = false }
+                    else if let candidate = VoiceShortcut(event) { shortcut = candidate; listening = false }
+                    invalidShortcut = listening
+                    return true
+                })
+                Button("Restore Default", systemImage: "arrow.counterclockwise") {
+                    shortcut = .standard
+                    listening = false
+                    invalidShortcut = false
+                }
+                .labelStyle(.iconOnly)
+                .help("Restore Default")
+                .workspaceButtonStyle()
+                .buttonBorderShape(.circle)
+                .disabled(!listening && shortcut.label == VoiceShortcut.standard.label)
+            }
+            if invalidShortcut {
+                Text("That shortcut is unavailable. Try another combination.").foregroundStyle(.orange)
+            }
+            Text("Click the shortcut, then press Control or Option with a letter, number, or Space. You can add Shift. Press Esc to cancel.")
+                .font(.callout).foregroundStyle(.secondary)
+        } else {
+            Text("Recording starts immediately when you press this key, even in other shortcuts. Release to review.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+    #endif
 
     private func save(then action: (() -> Void)? = nil) {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.utf8.contains(where: { $0 < 33 || $0 > 126 }) else {
-            error = "请检查 API Key 是否包含空格或换行。"
+            error = String(localized: "Check the API key for spaces or line breaks.")
             return
         }
         do {
@@ -160,76 +249,25 @@ struct VoiceSettings: View {
             defaults.set(concurrent, forKey: "voice.doubao.concurrent")
             #if os(macOS)
             defaults.set(try JSONEncoder().encode(shortcut), forKey: "voice.shortcut")
+            if provider == .doubao {
+                saved = !value.isEmpty || (saved && !remove)
+                key = ""
+                remove = false
+            }
+            listening = false
+            invalidShortcut = false
+            error = nil
             #endif
             action?()
+            #if os(macOS)
+            if action == nil { dismiss() }
+            #else
             dismiss()
+            #endif
         } catch { self.error = error.localizedDescription }
     }
 }
 
-#if os(macOS)
-struct VoiceShortcut: Codable {
-    let code: UInt16
-    let modifiers: UInt
-    let label: String
-
-    static let standard = VoiceShortcut(code: 9, modifiers: NSEvent.ModifierFlags([.control, .shift]).rawValue, label: "⌃⇧V")
-    static var current: Self {
-        guard let data = UserDefaults.standard.data(forKey: "voice.shortcut"),
-              let shortcut = try? JSONDecoder().decode(Self.self, from: data) else { return .standard }
-        return shortcut
-    }
-
-    private static let mask: NSEvent.ModifierFlags = [.control, .option, .command, .shift]
-    private init(code: UInt16, modifiers: UInt, label: String) {
-        self.code = code
-        self.modifiers = modifiers
-        self.label = label
-    }
-
-    @MainActor init?(_ event: NSEvent) {
-        let flags = event.modifierFlags.intersection(Self.mask)
-        guard !flags.contains(.command), !flags.intersection([.control, .option]).isEmpty,
-              let chars = event.charactersIgnoringModifiers?.uppercased(), chars.count == 1,
-              "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ".contains(chars),
-              !MetalTerminalView.isSPCShortcut(event) else { return nil }
-        let prefix = (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "")
-            + (flags.contains(.shift) ? "⇧" : "")
-        self.init(code: event.keyCode, modifiers: flags.rawValue, label: prefix + (chars == " " ? "空格" : chars))
-    }
-
-    func matches(_ event: NSEvent) -> Bool {
-        code == event.keyCode && modifiers == event.modifierFlags.intersection(Self.mask).rawValue
-    }
-
-    func released(_ event: NSEvent) -> Bool {
-        (event.type == .keyUp && event.keyCode == code) ||
-        (event.type == .flagsChanged && event.modifierFlags.rawValue & modifiers != modifiers)
-    }
-}
-
-struct VoiceKeyMonitor: NSViewRepresentable {
-    var handle: (NSEvent) -> Bool
-
-    final class Monitor: NSView {
-        var handle: ((NSEvent) -> Bool)?
-        var token: Any?
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let token { NSEvent.removeMonitor(token); self.token = nil }
-            guard window != nil else { return }
-            token = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-                guard let self, let window, window.isKeyWindow, window.attachedSheet == nil,
-                      event.window === window || event.window == nil else { return event }
-                return handle?(event) == true ? nil : event
-            }
-        }
-    }
-
-    func makeNSView(context: Context) -> Monitor { Monitor() }
-    func updateNSView(_ view: Monitor, context: Context) { view.handle = handle }
-}
-#endif
 
 private struct AppleVoiceOptions: View {
     @Binding var language: String
@@ -238,22 +276,25 @@ private struct AppleVoiceOptions: View {
     @State private var downloading = false
 
     var body: some View {
-        Picker("识别语言", selection: $language) {
-            Text("跟随系统").tag("")
-            Text("普通话").tag("zh-CN")
-            Text("粤语").tag("zh-HK")
+        Picker("Recognition Language", selection: $language) {
+            Text("System Default").tag("")
+            Text("Mandarin").tag("zh-CN")
+            Text("Cantonese").tag("zh-HK")
             Text("English (US)").tag("en-US")
-            Text("日本語").tag("ja-JP")
+            Text("Japanese").tag("ja-JP")
         }
         .disabled(downloading)
         .task(id: language) { await check(download: false) }
-        Text("仅在设备上识别，无需 API Key。").foregroundStyle(.secondary)
+        Text("Speech is processed on this device. No API key required.").foregroundStyle(.secondary)
         if !status.isEmpty { Text(status).font(.footnote) }
         if needsDownload {
-            Button(downloading ? "正在下载…" : "下载本机识别语言包") {
+            Button(downloading ? String(localized: "Downloading…") : String(localized: "Download Language Pack")) {
                 Task { await check(download: true) }
             }
             .disabled(downloading)
+            #if os(macOS)
+            .workspaceButtonStyle()
+            #endif
         }
     }
 
@@ -273,7 +314,7 @@ private struct AppleVoiceOptions: View {
                 try Task.checkCancellation()
                 guard state != .unsupported else { throw AppleASR.Failure.unavailable }
                 needsDownload = await !AppleASR.isInstalled(module)
-                status = needsDownload ? "首次使用此语言需下载 Apple 语言包。" : "本机识别已就绪"
+                status = needsDownload ? String(localized: "Download the Apple language pack before using this language.") : String(localized: "On-device recognition is ready.")
             } else if SFSpeechRecognizer(locale: apple.locale)?.supportsOnDeviceRecognition != true {
                 throw AppleASR.Failure.unavailable
             }
@@ -282,3 +323,32 @@ private struct AppleVoiceOptions: View {
         }
     }
 }
+
+#if os(macOS)
+struct MacVoiceSettings: View {
+    @State private var trial = VoiceInput()
+
+    var body: some View {
+        VoiceSettings(trial: trial)
+            .disabled(trial.panelVisible)
+            .overlay {
+                if trial.panelVisible {
+                    VoiceLayer(voice: trial, session: nil)
+                        .background(VoiceKeyMonitor { event in
+                            trial.handleKey(event, shortcut: .current, enabled: true, target: nil)
+                        })
+                }
+            }
+            .alert("Voice Input", isPresented: Binding(
+                get: { trial.alert != nil },
+                set: { if !$0 { trial.alert = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(trial.alert ?? "") }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                trial.interrupt()
+            }
+            .onDisappear { trial.discard() }
+    }
+}
+#endif

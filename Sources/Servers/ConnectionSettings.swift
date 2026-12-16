@@ -42,20 +42,25 @@ struct ServerPicker: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        Button("编辑 \(server.displayName)", systemImage: "pencil") {
+                        .buttonStyle(WorkspaceRowStyle())
+                        Button("Edit \(server.displayName)", systemImage: "pencil") {
                             self.editor = server
                         }
                         .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
+                        .buttonBorderShape(.circle)
+                        .workspaceButtonStyle()
+                        .help("Edit \(server.displayName)")
+                        #if os(iOS)
+                        .controlSize(.large)
+                        #endif
                     }
                     .padding(.vertical, 5)
                 }
-                .navigationTitle("服务器")
+                .navigationTitle("Servers")
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                     ToolbarItem(placement: .primaryAction) {
-                        Button("添加服务器", systemImage: "plus") {
+                        Button("Add Server", systemImage: "plus") {
                             editor = SavedServer(profile: ServerProfile(host: ""))
                         }
                     }
@@ -85,34 +90,41 @@ private struct ConnectionSettings: View {
 
     var body: some View {
         Form {
-            Section("服务器") {
-                TextField("名称（可选）", text: $server.name)
-                TextField("主机名或 IP", text: $server.profile.host)
+            Section("Servers") {
+                TextField("Name (optional)", text: $server.name)
+                TextField("Hostname or IP Address", text: $server.profile.host)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     #endif
-                TextField("UDP 端口", text: $port)
+                TextField("UDP Port", text: $port)
                     #if os(iOS)
                     .keyboardType(.numberPad)
                     #endif
             }
             #if os(macOS)
-            Section("终端") {
-                Toggle("SPC 自动切换输入法", isOn: Binding(
+            Section("Terminal") {
+                Toggle("Switch Input Source for SPC", isOn: Binding(
                     get: { server.profile.usesSPCInputMethod },
                     set: { server.profile.spcInputMethod = $0 }
                 ))
             }
             #endif
-            Section("认证") {
-                SecureField("64 位十六进制访问令牌", text: $token)
-                Button(server.profile.certificateChain.isEmpty ? "导入 CA 证书" : "替换 CA 证书",
+            Section("Authentication") {
+                SecureField("64-digit hexadecimal access token", text: $token)
+                Button(server.profile.certificateChain.isEmpty ? String(localized: "Import CA Certificate") : String(localized: "Replace CA Certificate"),
                        systemImage: server.profile.certificateChain.isEmpty ? "doc.badge.plus" : "checkmark.shield") {
                     shouldImportCA = true
                 }
+                #if os(macOS)
+                .workspaceButtonStyle()
+                .buttonBorderShape(.capsule)
+                #endif
                 if !server.profile.certificateChain.isEmpty {
-                    Button("使用系统信任", role: .destructive) { server.profile.certificateChain = [] }
+                    Button("Use System Trust", role: .destructive) { server.profile.certificateChain = [] }
+                        #if os(macOS)
+                        .workspaceButtonStyle()
+                        #endif
                 }
             }
             if let error {
@@ -122,11 +134,25 @@ private struct ConnectionSettings: View {
         #if os(macOS)
         .formStyle(.grouped)
         #endif
-        .navigationTitle("连接设置")
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("返回", action: cancel) }
-            ToolbarItem(placement: .confirmationAction) { Button("保存并连接", action: saveProfile) }
+        .navigationTitle("Connection Settings")
+        #if os(macOS)
+        .workspaceActions {
+            Spacer()
+            Button("Back", action: cancel)
+                .workspaceButtonStyle()
+                .keyboardShortcut(.cancelAction)
+            Button("Save and Connect", action: saveProfile)
+                .workspaceButtonStyle(prominent: true)
+                .keyboardShortcut(.defaultAction)
         }
+        #else
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Back", action: cancel) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save and Connect", action: saveProfile).workspaceButtonStyle(prominent: true)
+            }
+        }
+        #endif
         .fileImporter(isPresented: $shouldImportCA, allowedContentTypes: [.data]) { result in
             do {
                 let url = try result.get()

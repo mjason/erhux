@@ -20,12 +20,12 @@ struct ReviewTabs: View {
                                 select: { select(tab) }, close: { close([tab]) }
                             )
                             .reviewPathMenu(tab.port == 0 ? tab.path : nil, project: store.project) {
-                                Button("关闭标签", systemImage: "xmark") { close([tab]) }
+                                Button("Close Tab", systemImage: "xmark") { close([tab]) }
                                 if store.tabs.count > 1 {
-                                    Button("关闭其他标签", systemImage: "rectangle.stack.minus") {
+                                    Button("Close Other Tabs", systemImage: "rectangle.stack.minus") {
                                         close(Set(store.tabs).subtracting([tab]))
                                     }
-                                    Button("全部关闭", systemImage: "xmark.square") { close(Set(store.tabs)) }
+                                    Button("Close All Tabs", systemImage: "xmark.square") { close(Set(store.tabs)) }
                                 }
                             }
                         }
@@ -57,7 +57,7 @@ struct ReviewTabs: View {
                         }
                     }
                     Divider()
-                    Button("全部关闭", systemImage: "xmark.square") { close(Set(store.tabs)) }
+                    Button("Close All Tabs", systemImage: "xmark.square") { close(Set(store.tabs)) }
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .semibold))
@@ -65,7 +65,7 @@ struct ReviewTabs: View {
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("已打开的文件").help("已打开的文件")
+                .accessibilityLabel("Open Files").help("Open Files")
             }
         }
         .frame(height: 48)
@@ -106,7 +106,7 @@ private struct ReviewTabButton: View {
                 .frame(height: 48)
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel(tab.path + (dirty ? "，未保存" : ""))
+            .accessibilityLabel(dirty ? String(localized: "\(tab.path), unsaved") : tab.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .help(tab.path)
 
@@ -121,14 +121,14 @@ private struct ReviewTabButton: View {
                     }
                 }
                 .frame(width: 20, height: 20)
-                .background(.white.opacity(hoveringClose ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 5))
-                .frame(width: ReviewMetrics.hit - 4, height: 44)
+                .background(.white.opacity(hoveringClose ? 0.12 : 0), in: Circle())
+                .frame(width: ReviewMetrics.hit, height: 44)
                 .contentShape(Rectangle())
                 .onHover { hoveringClose = $0 }
             }
-            .help("关闭 " + tab.path).accessibilityLabel("关闭 " + tab.path)
+            .help("Close \(tab.path)").accessibilityLabel("Close \(tab.path)")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspaceRowStyle())
         .background(selected ? Color(white: 0.075) : .white.opacity(hovering ? 0.05 : 0), ignoresSafeAreaEdges: [])
         .overlay(alignment: .top) {
             if selected { Rectangle().fill(ReviewMetrics.accent).frame(height: 2) }

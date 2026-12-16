@@ -23,9 +23,9 @@ struct OperationSheet: View {
 
     private var title: String {
         switch offer.action {
-        case .get: "下载文件"
-        case .put: "上传文件"
-        case .preview: "网页预览"
+        case .get: String(localized: "Download File")
+        case .put: String(localized: "Upload File")
+        case .preview: String(localized: "Web Preview")
         }
     }
 
@@ -56,11 +56,13 @@ struct OperationSheet: View {
                                 .foregroundStyle(failed ? Color.red : Color.secondary)
                                 .multilineTextAlignment(.center)
                         } else if started {
-                            ProgressView(progress.isEmpty ? "正在处理…" : progress)
+                            ProgressView(progress.isEmpty ? String(localized: "Processing…") : progress)
                                 .controlSize(.small)
                         } else {
                             Button(buttonTitle, systemImage: symbol, action: select)
-                                .buttonStyle(.borderedProminent)
+                                .workspaceButtonStyle(prominent: true)
+                                .controlSize(.large)
+                                .buttonBorderShape(.capsule)
                         }
                     }
                     .padding(24)
@@ -70,7 +72,7 @@ struct OperationSheet: View {
             .navigationTitle(page == nil ? title : offer.displayName)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(completed || page != nil ? "关闭" : "取消") { dismiss() }
+                    Button(completed || page != nil ? String(localized: "Close") : String(localized: "Cancel")) { dismiss() }
                 }
             }
         }
@@ -133,9 +135,9 @@ struct OperationSheet: View {
 
     private var buttonTitle: String {
         switch offer.action {
-        case .get: "选择保存目录"
-        case .put: "选择文件或文件夹"
-        case .preview: "打开预览"
+        case .get: String(localized: "Choose Destination Folder")
+        case .put: String(localized: "Choose a File or Folder")
+        case .preview: String(localized: "Open Preview")
         }
     }
 
@@ -147,7 +149,7 @@ struct OperationSheet: View {
             #if os(macOS)
             let panel = NSOpenPanel()
             panel.title = buttonTitle
-            panel.prompt = offer.action == .get ? "保存到此目录" : "上传"
+            panel.prompt = offer.action == .get ? String(localized: "Save Here") : String(localized: "Upload")
             panel.canChooseFiles = offer.action == .put
             panel.canChooseDirectories = true
             panel.allowsMultipleSelection = false

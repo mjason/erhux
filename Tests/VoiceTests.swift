@@ -1,8 +1,53 @@
+import AppKit
 import AVFoundation
+import IOKit.hidsystem
 import XCTest
 @testable import ErhuX
 
 final class VoiceTests: XCTestCase {
+    @MainActor func testShortcutTracksOnlySelectedSideUntilRelease() throws {
+        func change(_ key: VoiceModifier, _ flags: NSEvent.ModifierFlags, _ sides: Int32 = 0) throws -> NSEvent {
+            let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: true))
+            event.type = .flagsChanged
+            event.flags = CGEventFlags(rawValue: UInt64(flags.rawValue) | UInt64(sides))
+            return try XCTUnwrap(NSEvent(cgEvent: event))
+        }
+        let pairs: [(VoiceModifier, VoiceModifier, NSEvent.ModifierFlags, Int32, Int32)] = [
+            (.leftShift, .rightShift, .shift, NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK),
+            (.leftOption, .rightOption, .option, NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK),
+            (.leftCommand, .rightCommand, .command, NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK)
+        ]
+        for (left, right, flag, l, r) in pairs {
+            for (key, other, bit, opposite) in [(left, right, l, r), (right, left, r, l)] {
+                let data = try JSONEncoder().encode(VoiceShortcut(modifier: key))
+                let shortcut = try JSONDecoder().decode(VoiceShortcut.self, from: data)
+                XCTAssertEqual(shortcut.modifier, key)
+                XCTAssertTrue(try shortcut.matches(change(key, flag, bit)))
+                XCTAssertFalse(try shortcut.matches(change(other, flag, opposite)))
+                XCTAssertFalse(try shortcut.released(change(other, flag, bit | opposite)))
+                XCTAssertTrue(try shortcut.released(change(key, flag, opposite)))
+                XCTAssertFalse(try shortcut.matches(change(key, flag, opposite)))
+                XCTAssertTrue(try shortcut.matches(change(key, flag)))
+                XCTAssertTrue(try shortcut.released(change(key, [])))
+            }
+        }
+    }
+
+    @MainActor func testLegacyShortcutPreservesCombinationAndLocalizesSpace() throws {
+        let json = Data(#"{"code":49,"modifiers":262144,"label":"⌃空格"}"#.utf8)
+        let shortcut = try JSONDecoder().decode(VoiceShortcut.self, from: json)
+        XCTAssertNil(shortcut.modifier)
+        XCTAssertEqual(shortcut.label, "⌃" + String(localized: "Space"))
+        func event(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                isARepeat: false, keyCode: shortcut.code))
+        }
+        XCTAssertTrue(try shortcut.matches(event(.keyDown, .control)))
+        XCTAssertFalse(try shortcut.matches(event(.keyDown, [.control, .shift])))
+        XCTAssertTrue(try shortcut.released(event(.keyUp, [])))
+    }
+
     func testRequestAndAudioPacketBoundaries() throws {
         let service = DoubaoASR(apiKey: "fixture", resourceID: "volc.seedasr.sauc.duration")
         XCTAssertEqual(service.request.value(forHTTPHeaderField: "X-Api-Key"), "fixture")

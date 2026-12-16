@@ -64,7 +64,7 @@ final class PreviewWindow: NSObject, NSWindowDelegate {
 
     private func showFailure(_ message: String) {
         window.contentView = NSHostingView(rootView:
-            ContentUnavailableView("预览已结束", systemImage: "safari", description: Text(message))
+            ContentUnavailableView("Preview Ended", systemImage: "safari", description: Text(message))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(WorkspaceTheme.terminal)
                 .preferredColorScheme(.dark)

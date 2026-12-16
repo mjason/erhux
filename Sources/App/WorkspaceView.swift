@@ -8,9 +8,11 @@ struct WorkspaceView: View {
     #endif
 
     @State private var voice = VoiceInput()
-    @State private var tryVoiceOnDismiss = false
     #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
     @State private var voiceShortcut = VoiceShortcut.current
+    #else
+    @State private var tryVoiceOnDismiss = false
     #endif
     @State private var session: TerminalSession
     @State private var serverID: UUID?
@@ -188,21 +190,24 @@ struct WorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
             if let window = event.object as? NSWindow, window === session.terminal.window { voiceShortcut = .current }
         }
-        #endif
+        .onChange(of: voice.showSettings) { _, show in
+            guard show else { return }
+            voice.showSettings = false
+            openSettings()
+        }
+        #else
         .sheet(isPresented: $voice.showSettings, onDismiss: {
-            #if os(macOS)
-            voiceShortcut = .current
-            #endif
             if tryVoiceOnDismiss { tryVoiceOnDismiss = false; voice.tryVoice() }
         }) {
             VoiceSettings(tryVoice: voice.phase == .idle ? { tryVoiceOnDismiss = true } : nil)
         }
-        .alert("语音输入", isPresented: Binding(
+        #endif
+        .alert("Voice Input", isPresented: Binding(
             get: { voice.alert != nil },
             set: { if !$0 { voice.alert = nil } }
         )) {
-            Button("语音输入设置") { voice.showSettings = true }
-            Button("好", role: .cancel) {}
+            Button("Voice Input Settings") { voice.showSettings = true }
+            Button("OK", role: .cancel) {}
         } message: {
             Text(voice.alert ?? "")
         }
@@ -247,14 +252,14 @@ struct WorkspaceView: View {
                         }
                     }
                     .disabled(session.takingOver)
-                    .accessibilityLabel(session.takingOver ? "接管中" : "接管")
-                    .accessibilityHint("分离同一会话的其他远程客户端，并按当前屏幕重绘")
-                    .help("接管当前会话并分离其他客户端")
-                    .confirmationDialog("接管当前会话？", isPresented: $confirmsTakeover, titleVisibility: .visible) {
-                        Button("接管并分离其他客户端", role: .destructive, action: session.takeOverDisplay)
-                        Button("取消", role: .cancel) {}
+                    .accessibilityLabel(session.takingOver ? String(localized: "Taking Over") : String(localized: "Take Over"))
+                    .accessibilityHint("Disconnect other remote clients in this session and redraw for this screen.")
+                    .help("Take over this session and detach other clients")
+                    .confirmationDialog("Take over this session?", isPresented: $confirmsTakeover, titleVisibility: .visible) {
+                        Button("Take Over and Detach Other Clients", role: .destructive, action: session.takeOverDisplay)
+                        Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("同一会话中的其他远程客户端将断开，正在运行的程序会继续运行。")
+                        Text("Other remote clients will be disconnected from this session. Running programs will keep working.")
                     }
                 }
                 if !reviewing { serverMenu }
@@ -267,33 +272,33 @@ struct WorkspaceView: View {
 
     private var terminalContent: some View {
         Group { terminalToolbar }
-        .alert("接管失败", isPresented: Binding(
+        .alert("Couldn’t Take Over Session", isPresented: Binding(
             get: { session.takeoverError != nil },
             set: { if !$0 { session.takeoverError = nil } }
         )) {
-            Button("好", role: .cancel) { session.takeoverError = nil }
+            Button("OK", role: .cancel) { session.takeoverError = nil }
         } message: {
             Text(session.takeoverError ?? "")
         }
-        .alert("无法切换标签", isPresented: Binding(
+        .alert("Couldn’t Switch Tabs", isPresented: Binding(
             get: { session.tabSelectionError != nil },
             set: { if !$0 { session.tabSelectionError = nil } }
         )) {
-            Button("好", role: .cancel) { session.tabSelectionError = nil }
+            Button("OK", role: .cancel) { session.tabSelectionError = nil }
         } message: {
             Text(session.tabSelectionError ?? "")
         }
         #if os(macOS)
         .focusedSceneValue(\.terminalTabs, terminalTabs)
         #endif
-        .alert("无法粘贴附件", isPresented: Binding(
+        .alert("Couldn’t Paste Attachment", isPresented: Binding(
             get: { session.attachmentPasteError != nil },
             set: { if !$0 { session.attachmentPasteError = nil } }
         )) {
             if session.canRetryPaste {
-                Button("重试") { session.retryPaste() }
+                Button("Retry") { session.retryPaste() }
             }
-            Button("关闭", role: .cancel) { session.cancelAttachmentPaste() }
+            Button("Close", role: .cancel) { session.cancelAttachmentPaste() }
         } message: {
             Text(session.attachmentPasteError ?? "")
         }
@@ -307,7 +312,7 @@ struct WorkspaceView: View {
             case .servers(let edit):
                 ServerPicker(selectedID: serverID, edit: edit, openServer: chooseFromPicker)
                     #if os(macOS)
-                    .frame(width: 480, height: 385)
+                    .frame(width: 500, height: 524)
                     #endif
             case .sessions:
                 sessionPicker
@@ -398,29 +403,15 @@ struct WorkspaceView: View {
 
     #if os(macOS)
     private func handleVoiceKey(_ event: NSEvent) -> Bool {
-        if let key = voice.heldKey {
-            if key.released(event) {
-                voice.heldKey = nil
-                voice.release()
-                return event.type == .keyUp
-            }
-            if event.type == .keyDown, event.keyCode == 53 { voice.cancelHold(); return true }
-            return event.type == .keyDown && event.keyCode == key.code
-        }
-        guard event.type == .keyDown, !reviewing || voice.panelVisible, sheet == nil, !voice.showSettings,
-              voice.panelVisible || session.terminal.window?.firstResponder === session.terminal else { return false }
-        guard voiceShortcut.matches(event) else { return false }
-        if !event.isARepeat && !voice.busy {
-            voice.heldKey = voiceShortcut
-            voice.press(target: session.voiceTarget)
-        }
-        return true
+        guard sheet == nil, !voice.showSettings else { return false }
+        let enabled = voice.panelVisible || (!reviewing && session.terminal.window?.firstResponder === session.terminal)
+        return voice.handleKey(event, shortcut: voiceShortcut, enabled: enabled, target: session.voiceTarget)
     }
     #endif
 
     private var serverMenu: some View {
         Menu {
-            Section("服务器") {
+            Section("Servers") {
                 ForEach(catalog.servers) { candidate in
                     Button {
                         openFromMenu(candidate)
@@ -429,39 +420,41 @@ struct WorkspaceView: View {
                               systemImage: candidate.id == serverID ? "checkmark" : "server.rack")
                     }
                 }
-                Button("管理服务器…", systemImage: "slider.horizontal.3") {
+                Button("Manage Servers…", systemImage: "slider.horizontal.3") {
                     sheet = .servers(edit: nil)
                 }
             }
-            Section("会话") {
-                Button("会话列表…", systemImage: "list.bullet.rectangle") { refreshSessions() }
+            Section("Sessions") {
+                Button("List Sessions…", systemImage: "list.bullet.rectangle") { refreshSessions() }
                 if !session.clientName.isEmpty {
-                    Button("复制客户端名称", systemImage: "doc.on.doc") {
+                    Button("Copy Client Name", systemImage: "doc.on.doc") {
                         TerminalSession.copyText(session.clientName)
                     }
                 }
                 if session.state == .attached {
-                    Button("分离会话", systemImage: "rectangle.portrait.and.arrow.right") { session.disconnect() }
+                    Button("Detach Session", systemImage: "rectangle.portrait.and.arrow.right") { session.disconnect() }
                 }
             }
-            Button("语音输入设置…", systemImage: "mic") { voice.showSettings = true }
-                .disabled(voice.busy)
             #if os(iOS)
-            if let privacyURL = URL(string: "https://github.com/mjason/erhux/blob/main/PRIVACY.md") {
-                Link(destination: privacyURL) {
-                    Label("隐私政策", systemImage: "hand.raised")
+            Section("Local Settings") {
+                Button("Voice Input…", systemImage: "mic") { voice.showSettings = true }
+                    .disabled(voice.busy)
+                if let privacyURL = URL(string: "https://github.com/mjason/erhux/blob/main/PRIVACY.md") {
+                    Link(destination: privacyURL) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
                 }
             }
             #endif
         } label: {
-            Label("服务器", systemImage: "server.rack")
+            Label("Servers", systemImage: "server.rack")
                 #if os(iOS)
                 .labelStyle(.iconOnly)
                 #else
                 .labelStyle(.titleAndIcon)
                 #endif
         }
-        .help("服务器与会话")
+        .help("Servers and Sessions")
         .accessibilityIdentifier("server-menu")
     }
 
@@ -488,21 +481,15 @@ struct WorkspaceView: View {
         .padding(20)
     }
 
-    private var connectAction: some View {
+    private var connectButton: some View {
         Button {
             connect(to: server)
         } label: {
-            Label(session.state == .idle ? "连接 Erhu" : "重新连接", systemImage: "bolt.fill")
+            Label(session.state == .idle ? String(localized: "Connect to Erhu") : String(localized: "Reconnect"), systemImage: "bolt.fill")
         }
-    }
-
-    @ViewBuilder
-    private var connectButton: some View {
-        if #available(macOS 26, iOS 26, *) {
-            connectAction.buttonStyle(.glassProminent).tint(WorkspaceTheme.accent)
-        } else {
-            connectAction.buttonStyle(.borderedProminent).tint(WorkspaceTheme.accent)
-        }
+        .workspaceButtonStyle(prominent: true)
+        .controlSize(.large)
+        .buttonBorderShape(.capsule)
     }
 
     private var status: some View {
@@ -511,7 +498,7 @@ struct WorkspaceView: View {
                 .foregroundStyle(session.state == .attached ? WorkspaceTheme.online : WorkspaceTheme.secondary)
             if session.isUploadingAttachment {
                 Divider().frame(height: 10)
-                Label("正在上传附件", systemImage: "arrow.up.circle")
+                Label("Uploading Attachment", systemImage: "arrow.up.circle")
                     .foregroundStyle(WorkspaceTheme.secondary)
             }
             if !session.renderer.isEmpty {
@@ -544,10 +531,10 @@ struct WorkspaceView: View {
         NavigationStack {
             Group {
                 if let error = sessionError {
-                    ContentUnavailableView("无法查询会话", systemImage: "exclamationmark.circle", description: Text(error))
+                    ContentUnavailableView("Couldn’t List Sessions", systemImage: "exclamationmark.circle", description: Text(error))
                 } else if let list = sessionList {
                     if list.sessions.isEmpty {
-                        ContentUnavailableView("没有运行中的会话", systemImage: "terminal")
+                        ContentUnavailableView("No Active Sessions", systemImage: "terminal")
                     } else {
                         List(list.sessions, id: \.self) { name in
                             Button {
@@ -557,23 +544,23 @@ struct WorkspaceView: View {
                                 HStack {
                                     Label(name, systemImage: "terminal")
                                     Spacer()
-                                    if name == list.defaultSession { Text("默认").foregroundStyle(.secondary) }
+                                    if name == list.defaultSession { Text("Default").foregroundStyle(.secondary) }
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(WorkspaceRowStyle())
                         }
                     }
                 } else {
-                    ProgressView("正在查询会话…")
+                    ProgressView("Loading Sessions…")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("会话")
+            .navigationTitle("Sessions")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { sheet = nil } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { sheet = nil } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("刷新", systemImage: "arrow.clockwise") { refreshSessions() }
+                    Button("Refresh", systemImage: "arrow.clockwise") { refreshSessions() }
                         .disabled(discovery != nil)
                 }
             }
@@ -718,7 +705,7 @@ private struct DirectoryTitle: View {
         .buttonStyle(.plain)
         .lineLimit(1)
         .help(path)
-        .accessibilityLabel("当前目录，\(path)")
+        .accessibilityLabel("Current directory, \(path)")
         .popover(isPresented: $showingPath) {
             DirectoryDetails(path: path)
                 .padding(14)
@@ -739,11 +726,12 @@ struct DirectoryDetails: View {
                 ScrollView { pathText }
             }
             .frame(maxHeight: 160, alignment: .topLeading)
-            Button("复制完整路径", systemImage: "doc.on.doc") {
+            Button("Copy Full Path", systemImage: "doc.on.doc") {
                 TerminalSession.copyText(path)
                 dismiss()
             }
-            .buttonStyle(.bordered)
+            .workspaceButtonStyle()
+            .buttonBorderShape(.capsule)
         }
     }
 

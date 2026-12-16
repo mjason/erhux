@@ -113,7 +113,7 @@ struct ReviewPreview {
                         if markdown {
                             mime = "text/html"
                             bytes = Data(
-                                "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><details><summary>目录</summary></details><main></main>"
+                                "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><details><summary>\(String(localized: "Contents"))</summary></details><main></main>"
                                     .utf8)
                         }
                     } else {

@@ -30,7 +30,7 @@ struct ReviewView: View {
     private func glyph(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 15, weight: .medium))
-            .frame(width: ReviewMetrics.hit - 4, height: ReviewMetrics.control)
+            .frame(width: ReviewMetrics.hit, height: ReviewMetrics.control)
             .contentShape(Rectangle())
     }
 
@@ -44,7 +44,7 @@ struct ReviewView: View {
                 case .diff: "plus.forwardslash.minus"
                 }
             },
-            title: { $0.rawValue }
+            title: { $0.title }
         )
         .frame(width: CGFloat(store.modes.count) * (ReviewMetrics.hit + 8) + 6)
     }
@@ -53,11 +53,11 @@ struct ReviewView: View {
     private func controls(shown: Bool) -> some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if focus {
-                Button("退出专注", systemImage: "arrow.down.right.and.arrow.up.left") { focus = false }
-                    .labelStyle(.iconOnly).help("退出专注")
+                Button("Exit Focus Mode", systemImage: "arrow.down.right.and.arrow.up.left") { focus = false }
+                    .labelStyle(.iconOnly).help("Exit Focus Mode")
             } else {
-                Button("文件导航", systemImage: "sidebar.left") { sidebar = !shown }
-                    .labelStyle(.iconOnly).tint(shown ? ReviewMetrics.accent : nil).help("文件导航")
+                Button("File Explorer", systemImage: "sidebar.left") { sidebar = !shown }
+                    .labelStyle(.iconOnly).tint(shown ? ReviewMetrics.accent : nil).help("File Explorer")
             }
         }
         if !store.editing && !store.file.isEmpty && store.modes.count > 1 {
@@ -70,17 +70,17 @@ struct ReviewView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if store.editing {
-                Button("取消", systemImage: "xmark") {
+                Button("Cancel", systemImage: "xmark") {
                     finishInput()
                     if store.draft != store.source { discard = true } else { cancelEdit() }
-                }.labelStyle(.iconOnly).help("取消编辑").disabled(store.saving)
-                Button("保存", systemImage: "checkmark") {
+                }.labelStyle(.iconOnly).help("Cancel Editing").disabled(store.saving)
+                Button("Save", systemImage: "checkmark") {
                     finishInput()
                     Task { await store.save() }
-                }.labelStyle(.iconOnly).keyboardShortcut("s").help("保存").disabled(store.saving)
+                }.labelStyle(.iconOnly).keyboardShortcut("s").help("Save").disabled(store.saving)
             } else if !focus {
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await store.refresh(reset: true) } }
-                    .labelStyle(.iconOnly).help("刷新")
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh(reset: true) } }
+                    .labelStyle(.iconOnly).help("Refresh")
                 options
             }
         }
@@ -137,45 +137,45 @@ struct ReviewView: View {
         .background(ReviewTabKeys(tabs: tabContext))
         #endif
         .alert(
-            "代码审阅",
+            "Code Review",
             isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
         ) {
-            Button("好") { store.error = nil }
+            Button("OK") { store.error = nil }
         } message: {
             Text(store.error ?? "")
         }
-        .alert("预览远端开发服务器", isPresented: $askPort) {
-            TextField("端口", text: $port)
-            Button("打开") {
+        .alert("Preview Remote Development Server", isPresented: $askPort) {
+            TextField("Port", text: $port)
+            Button("Open") {
                 if let p = UInt16(port), p > 0 {
                     store.dev(p)
                     sidebar = false
                 }
             }
-            Button("取消", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("仅访问服务端允许的本机端口。交互页面需手动启用脚本。")
+            Text("Only local ports allowed by the server are accessible. Enable scripts manually for interactive pages.")
         }
-        .alert("放弃未保存的更改？", isPresented: $discard) {
-            Button("继续编辑", role: .cancel) {}
-            Button("放弃更改", role: .destructive) {
+        .alert("Discard unsaved changes?", isPresented: $discard) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard Changes", role: .destructive) {
                 // Let SwiftUI dismiss the prompt before replacing the active editor.
                 Task { @MainActor in cancelEdit() }
             }
         }
-        .alert("放弃未保存的更改并关闭？", isPresented: $confirmClose) {
-            Button("取消", role: .cancel) {}
-            Button("放弃并关闭", role: .destructive) {
+        .alert("Discard unsaved changes and close?", isPresented: $confirmClose) {
+            Button("Cancel", role: .cancel) {}
+            Button("Discard and Close", role: .destructive) {
                 store.close(closing, discardingDrafts: true)
             }
         } message: {
             Text(store.tabs.filter { closing.contains($0) && store.isDirty($0) }.map(\.path).joined(separator: "\n"))
         }
-        .alert("记录本轮起点？", isPresented: $checkpoint) {
-            Button("记录") { Task { await store.checkpoint() } }
-            Button("取消", role: .cancel) {}
+        .alert("Create a checkpoint?", isPresented: $checkpoint) {
+            Button("Create Checkpoint") { Task { await store.checkpoint() } }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("将项目当前内容写入远端 Git 对象库，包含未忽略的新文件。不会提交或改变暂存区。后续比较包含所有人的改动。")
+            Text("This saves the current project in the remote Git object database, including new files that Git doesn’t ignore. It leaves commits and the staging area unchanged. Comparisons include changes by everyone.")
         }
         .task(id: autoRefresh) {
             guard autoRefresh else { return }
@@ -229,39 +229,39 @@ struct ReviewView: View {
     }
     private var options: some View {
         Menu {
-            Button("专注阅读", systemImage: "arrow.up.left.and.arrow.down.right") { focus = true }
+            Button("Focus Mode", systemImage: "arrow.up.left.and.arrow.down.right") { focus = true }
             if store.project?.git == true {
-                Button("记录本轮起点", systemImage: "camera") { checkpoint = true }.disabled(store.hasDrafts)
+                Button("Create Checkpoint", systemImage: "camera") { checkpoint = true }.disabled(store.hasDrafts)
                 comparison
             }
-            Button("开发服务器", systemImage: "network") { askPort = true }
+            Button("Development Server", systemImage: "network") { askPort = true }
             if store.mode == .preview && !store.binary {
-                if store.base != "last" { Toggle("自动刷新", isOn: $autoRefresh) }
+                if store.base != "last" { Toggle("Auto Refresh", isOn: $autoRefresh) }
                 if store.isHTML || store.port != 0 || store.ext == "svg" {
-                    Toggle("允许此页面运行 JavaScript", isOn: $store.scriptsEnabled)
-                    Picker("页面宽度", selection: $width) {
-                        Text("自适应").tag(CGFloat.infinity)
-                        Text("手机").tag(CGFloat(390))
-                        Text("平板").tag(CGFloat(756))
-                        Text("桌面").tag(CGFloat(1280))
+                    Toggle("Allow JavaScript on This Page", isOn: $store.scriptsEnabled)
+                    Picker("Page Width", selection: $width) {
+                        Text("Fit to Window").tag(CGFloat.infinity)
+                        Text("Phone").tag(CGFloat(390))
+                        Text("Tablet").tag(CGFloat(756))
+                        Text("Desktop").tag(CGFloat(1280))
                     }
                 }
             }
         } label: {
             Image(systemName: "ellipsis")
         }.menuIndicator(.hidden)
-        .accessibilityLabel("更多操作").help("更多操作")
+        .accessibilityLabel("More Actions").help("More Actions")
     }
 
     private var comparison: some View {
         Picker(
-            "比较范围",
+            "Compare Changes",
             selection: Binding(
                 get: { store.base }, set: { new in Task { await store.refresh(base: new) } })
         ) {
-            Text("工作区").tag("HEAD")
-            Text("上次提交").tag("last")
-            if let snapshot = store.snapshot { Text("本轮修改").tag(snapshot) }
+            Text("Working Tree").tag("HEAD")
+            Text("Last Commit").tag("last")
+            if let snapshot = store.snapshot { Text("Since Checkpoint").tag(snapshot) }
         }.disabled(store.hasDrafts || store.editing)
     }
     private func tint(_ status: String?) -> Color {
@@ -279,9 +279,9 @@ struct ReviewView: View {
                 values: [false, true], selection: $store.onlyChanges,
                 symbol: { $0 ? "arrow.triangle.branch" : "folder" },
                 badge: { $0 ? store.changes.count : nil },
-                title: { $0 ? "更改 \(store.changes.count)" : "文件" }
+                title: { $0 ? String(localized: "Changes \(store.changes.count)") : String(localized: "Files") }
             ).padding(.horizontal, 12)
-            ReviewSearchField(title: "筛选文件", text: $filter)
+            ReviewSearchField(title: String(localized: "Filter Files"), text: $filter)
                 .padding(.horizontal, 12)
             ScrollView {
                 LazyVStack(spacing: 1) {
@@ -330,13 +330,15 @@ struct ReviewView: View {
                             )
                             .contentShape(Rectangle())
                         }
+                        .buttonStyle(WorkspaceRowStyle(radius: 5))
+                        .accessibilityAddTraits(store.file == row.id ? .isSelected : [])
                         .help(row.id)
                         .reviewPathMenu(row.id, project: store.project, directory: row.dir)
                     }
                     if !filter.isEmpty && !store.visible.contains(where: {$0.id.localizedCaseInsensitiveContains(filter)}) {
-                        Text("没有匹配的文件").foregroundStyle(.secondary).padding()
+                        Text("No Matching Files").foregroundStyle(.secondary).padding()
                     } else if store.onlyChanges && store.changes.isEmpty {
-                        Text("没有更改").foregroundStyle(.secondary).padding()
+                        Text("No Changes").foregroundStyle(.secondary).padding()
                     }
                 }.padding(.horizontal, 7)
             }
@@ -346,11 +348,15 @@ struct ReviewView: View {
                 Text(store.project?.branch ?? "").lineLimit(1)
                 Spacer()
                 if store.project?.git == true {
-                    Menu { comparison } label: { Image(systemName: "arrow.left.arrow.right") }
+                    Menu { comparison } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .frame(width: ReviewMetrics.hit, height: ReviewMetrics.hit)
+                            .contentShape(Rectangle())
+                    }
                         .menuStyle(.borderlessButton).fixedSize()
-                        .accessibilityLabel("比较范围").accessibilityValue(store.baseName).help(store.baseName)
+                        .accessibilityLabel("Compare Changes").accessibilityValue(store.baseName).help(store.baseName)
                 }
-            }.padding(.horizontal, 14).padding(.bottom, 12).font(.callout)
+            }.padding(.horizontal, 14).padding(.bottom, 4).font(.callout)
         }
         .font(.system(size: 14))
         .padding(.top, (48 - ReviewMetrics.control) / 2)
@@ -370,20 +376,20 @@ struct ReviewView: View {
                         }.font(.caption.monospacedDigit().bold()).padding(.trailing, 10)
                     }
                     if store.mode != .preview {
-                        icon("magnifyingglass", "查找", active: finding) { finding.toggle() }
+                        icon("magnifyingglass", String(localized: "Find"), active: finding) { finding.toggle() }
                             .keyboardShortcut("f", modifiers: .command)
                         if store.mode == .diff {
                             if !finding {
                                 HStack(spacing: 0) {
-                                    icon("chevron.up", "上一处") { move(false) }
+                                    icon("chevron.up", String(localized: "Previous Change")) { move(false) }
                                     Divider().frame(height: 15)
-                                    icon("chevron.down", "下一处") { move(true) }
-                                }.background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                                    icon("chevron.down", String(localized: "Next Change")) { move(true) }
+                                }.background(.white.opacity(0.06), in: Capsule())
                                 .disabled(store.diff.hunks.isEmpty)
                                 .padding(.leading, 5)
                             }
                         } else if store.base != "last" && store.bytes.count <= 2 << 20 {
-                            icon("pencil", "编辑") {
+                            icon("pencil", String(localized: "Edit")) {
                                 store.draft = store.source
                                 store.editing = true
                                 finding = false
@@ -413,18 +419,18 @@ struct ReviewView: View {
                 ProgressView()
             } else if store.readFailed {
                 ContentUnavailableView(
-                    "无法打开文件", systemImage: "doc.badge.ellipsis", description: Text("选择其他文件，或切换模式重试。"))
+                    "Couldn’t Open File", systemImage: "doc.badge.ellipsis", description: Text("Choose another file or switch modes and try again."))
             } else if store.file.isEmpty {
                 ContentUnavailableView(
-                    "选择文件", systemImage: "sidebar.left", description: Text("从文件导航栏打开源码或更改"))
+                    "Select a File", systemImage: "sidebar.left", description: Text("Open a file or change from the sidebar."))
             } else {
                 if finding && !store.editing && store.mode != .preview {
                     HStack(spacing: 4) {
-                        ReviewSearchField(title: "在文件中查找", text: $search, autofocus: true,
+                        ReviewSearchField(title: String(localized: "Find in File"), text: $search, autofocus: true,
                             submit: { move(true) }, dismiss: { finding = false })
-                        icon("chevron.up", "上一项") { move(false) }.disabled(search.isEmpty)
-                        icon("chevron.down", "下一项") { move(true) }.disabled(search.isEmpty)
-                        icon("xmark", "关闭查找") { finding = false }
+                        icon("chevron.up", String(localized: "Previous Match")) { move(false) }.disabled(search.isEmpty)
+                        icon("chevron.down", String(localized: "Next Match")) { move(true) }.disabled(search.isEmpty)
+                        icon("xmark", String(localized: "Close Find")) { finding = false }
                     }.padding(.horizontal, 12).padding(.vertical, 5)
                     Divider()
                 }
