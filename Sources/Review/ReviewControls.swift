@@ -17,6 +17,7 @@ extension View {
     @ViewBuilder
     func reviewPathMenu<Actions: View>(
         _ path: String?, project: ReviewStore.Project?, directory: Bool = false,
+        onDelete: (() -> Void)? = nil,
         @ViewBuilder actions: () -> Actions = { EmptyView() }
     ) -> some View {
         if let path {
@@ -38,6 +39,17 @@ extension View {
                     }
                 }
                 actions()
+                if let onDelete {
+                    Section {
+                        Button(role: .destructive, action: onDelete) {
+                            if directory {
+                                Label("Delete Folder…", systemImage: "trash")
+                            } else {
+                                Label("Delete File…", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
             } preview: {
                 HStack(alignment: .top, spacing: 10) {
                     if directory {

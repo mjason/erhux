@@ -459,6 +459,73 @@ final class ReviewTabTests: XCTestCase {
         return store
     }
 
+    func testDeletionRequiresServerSupportAndProtectsActiveAndBackgroundDrafts() async throws {
+        let store = workspace(["src/main.swift", "readme.txt"])
+        let folder = ReviewNode(id: "src", dir: true)
+        let file = ReviewNode(id: "src/main.swift", dir: false)
+        let old = Data(#"{"root":"/tmp","branch":"main","git":true}"#.utf8)
+        store.project = try JSONDecoder().decode(ReviewStore.Project.self, from: old)
+        XCTAssertNotNil(store.deletionError(for: file))
+        store.project?.canDelete = true
+        XCTAssertNil(store.deletionError(for: folder))
+        for path in ["", ".", "../dir", "/tmp", ".Git/index", "src//lib"] {
+            XCTAssertNotNil(store.deletionError(for: ReviewNode(id: path, dir: true)))
+        }
+        store.base = "last"
+        XCTAssertNotNil(store.deletionError(for: file))
+        store.base = "HEAD"
+        store.open(file.id, preferDiff: false)
+        await store.pending?.value
+        store.editing = true
+        store.draft = "uncommitted"
+        XCTAssertNotNil(store.deletionError(for: file))
+        XCTAssertNotNil(store.deletionError(for: folder))
+        store.open("readme.txt", preferDiff: false)
+        await store.pending?.value
+        XCTAssertNotNil(store.deletionError(for: folder))
+        XCTAssertNil(store.deletionError(for: ReviewNode(id: "readme.txt", dir: false)))
+        await store.delete(folder)
+        XCTAssertNotNil(store.error)
+        store.select(ReviewTab(file.id))
+        XCTAssertEqual(store.draft, "uncommitted")
+    }
+
+    func testFolderDeletionPrunesOnlyDescendantsAndRestoresNeighborDraft() async {
+        let paths = ["src/main.swift", "src/sub/test.swift", "src2/other.swift"]
+        let store = workspace(paths)
+        let folder = ReviewNode(id: "src", dir: true)
+        store.children = ["": [folder, ReviewNode(id: "src2", dir: true)], "src": [], "src/sub": [], "src2": []]
+        store.expanded = ["src", "src/sub", "src2"]
+        store.collapsed = store.expanded
+        for path in paths {
+            store.open(path, preferDiff: false)
+            await store.pending?.value
+        }
+        store.editing = true
+        store.draft = "keep this"
+        store.select(ReviewTab(paths[0]))
+        await store.pending?.value
+        store.didDelete(folder)
+        XCTAssertEqual(store.tabs, [ReviewTab(paths[2])])
+        XCTAssertEqual(store.currentTab, ReviewTab(paths[2]))
+        XCTAssertEqual(store.draft, "keep this")
+        XCTAssertTrue(store.editing)
+        XCTAssertEqual(store.expanded, ["src2"])
+        XCTAssertEqual(store.collapsed, ["src2"])
+        XCTAssertEqual(Set(store.children.keys), ["", "src2"])
+        XCTAssertEqual(store.children[""]?.map(\.id), ["src2"])
+        XCTAssertNil(store.cache.object(forKey: "read:src/main.swift"))
+    }
+
+    func testFileDeletionLeavesDevelopmentPreviewWithSameNameOpen() {
+        let store = workspace(["localhost:5173"])
+        store.dev(5173)
+        store.open("localhost:5173", preferDiff: false)
+        store.didDelete(ReviewNode(id: "localhost:5173", dir: false))
+        XCTAssertEqual(store.tabs, [ReviewTab(port: 5173)])
+        XCTAssertEqual(store.currentTab, ReviewTab(port: 5173))
+    }
+
     func testHTMLScriptSettingIsScopedToTheOpenTab() async {
         let files = ["out/report.html", "other.HTM", "chart.svg", "notes.md"]
         let store = workspace(files)

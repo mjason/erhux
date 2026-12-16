@@ -4,6 +4,7 @@ struct ReviewTabs: View {
     let store: ReviewStore
     let select: (ReviewTab) -> Void
     let close: (Set<ReviewTab>) -> Void
+    let requestDelete: (ReviewNode) -> Void
     @State private var viewportWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -19,7 +20,12 @@ struct ReviewTabs: View {
                                 selected: store.currentTab == tab, dirty: store.isDirty(tab),
                                 select: { select(tab) }, close: { close([tab]) }
                             )
-                            .reviewPathMenu(tab.port == 0 ? tab.path : nil, project: store.project) {
+                            .reviewPathMenu(
+                                tab.port == 0 ? tab.path : nil, project: store.project,
+                                onDelete: store.base == "last" || store.changes[tab.path] == "D" ? nil : {
+                                    requestDelete(ReviewNode(id: tab.path, dir: false))
+                                }
+                            ) {
                                 Button("Close Tab", systemImage: "xmark") { close([tab]) }
                                 if store.tabs.count > 1 {
                                     Button("Close Other Tabs", systemImage: "rectangle.stack.minus") {

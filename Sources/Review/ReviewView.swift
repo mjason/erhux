@@ -14,6 +14,7 @@ struct ReviewView: View {
     @State private var discard = false
     @State private var closing = Set<ReviewTab>()
     @State private var confirmClose = false
+    @State private var deletion: ReviewNode?
     @State private var checkpoint = false
     @State private var width: CGFloat = .infinity
     @State private var focus = false
@@ -132,6 +133,7 @@ struct ReviewView: View {
 
     var body: some View {
         workspace
+        .disabled(store.saving)
         #if os(macOS)
         .focusedSceneValue(\.reviewTabs, tabContext)
         .background(ReviewTabKeys(tabs: tabContext))
@@ -143,6 +145,19 @@ struct ReviewView: View {
             Button("OK") { store.error = nil }
         } message: {
             Text(store.error ?? "")
+        }
+        .alert(
+            deletion?.dir == true ? String(localized: "Delete this folder and all its contents?") : String(localized: "Delete this file?"),
+            isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+            presenting: deletion
+        ) { row in
+            Button("Delete Permanently", role: .destructive) {
+                Task { await store.delete(row) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { row in
+            let path = store.project?.absolutePath(for: row.id) ?? row.id
+            Text("This will permanently delete the following item from the server. It can’t be undone.\n\n\(path)")
         }
         .alert("Preview Remote Development Server", isPresented: $askPort) {
             TextField("Port", text: $port)
@@ -211,6 +226,15 @@ struct ReviewView: View {
             confirmClose = true
         } else {
             store.close(targets)
+        }
+    }
+
+    private func requestDelete(_ row: ReviewNode) {
+        finishInput()
+        if let reason = store.deletionError(for: row) {
+            store.error = reason
+        } else {
+            deletion = row
         }
     }
 
@@ -333,7 +357,11 @@ struct ReviewView: View {
                         .buttonStyle(WorkspaceRowStyle(radius: 5))
                         .accessibilityAddTraits(store.file == row.id ? .isSelected : [])
                         .help(row.id)
-                        .reviewPathMenu(row.id, project: store.project, directory: row.dir)
+                        .reviewPathMenu(
+                            row.id, project: store.project, directory: row.dir,
+                            onDelete: store.base == "last" || (store.onlyChanges && (row.dir || store.changes[row.id] == "D"))
+                                ? nil : { requestDelete(row) }
+                        )
                     }
                     if !filter.isEmpty && !store.visible.contains(where: {$0.id.localizedCaseInsensitiveContains(filter)}) {
                         Text("No Matching Files").foregroundStyle(.secondary).padding()
@@ -366,7 +394,7 @@ struct ReviewView: View {
 
     private func tabBar(availableWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
-            ReviewTabs(store: store, select: selectTab, close: closeTabs)
+            ReviewTabs(store: store, select: selectTab, close: closeTabs, requestDelete: requestDelete)
             if !store.editing && !store.readFailed {
                 HStack(spacing: 0) {
                     if store.mode == .diff && availableWidth > 570 {

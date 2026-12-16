@@ -13,16 +13,18 @@ struct ReviewRemote: Sendable {
         let op, cwd, path, base, previous: String
         let original: Int
         let port: UInt16
+        let dir: Bool?
     }
 
     func fetch(
         _ op: String, _ path: String = "", base: String = "HEAD",
-        port: UInt16 = 0, previous: String = "", original: Data = Data(), replacement: Data = Data()
+        port: UInt16 = 0, previous: String = "", original: Data = Data(), replacement: Data = Data(),
+        dir: Bool? = nil
     ) async throws -> Data {
         guard #available(macOS 26, iOS 26, *) else { throw ErhuError.server(String(localized: "Code review requires macOS 26 or iOS 26 or later.")) }
         let request = Request(
             client: client, op: op, cwd: root, path: path, base: base, previous: previous, original: original.count,
-            port: port)
+            port: port, dir: dir)
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try Task.checkCancellation()
@@ -75,6 +77,10 @@ struct ReviewNode: Identifiable {
     var ignored = false
     var name: String { (id as NSString).lastPathComponent }
     var depth: Int { id.filter { $0 == "/" }.count }
+
+    func contains(_ path: String) -> Bool {
+        path == id || (dir && path.hasPrefix(id + "/"))
+    }
 
     static func sorted(_ rows: [Self]) -> [Self] {
         rows.sorted {
@@ -132,6 +138,7 @@ final class ReviewStore {
     struct Project: Decodable {
         let root, branch: String
         let git: Bool
+        var canDelete: Bool?
 
         func absolutePath(for relativePath: String) -> String {
             root + (root.hasSuffix("/") ? "" : "/") + relativePath
@@ -201,6 +208,7 @@ final class ReviewStore {
     @ObservationIgnored var positions = [String: [ReviewMode: Position]]()
     var cache = NSCache<NSString, NSData>()
     private var epoch = UUID()
+    private var listingGeneration = UUID()
     let initialDirectory: String
 
     init(remote: ReviewRemote) {
@@ -249,8 +257,10 @@ final class ReviewStore {
     }
 
     func list(_ folder: String) async throws {
+        let generation = listingGeneration
         let data = try await remote.fetch("list", folder)
-        children[folder] = try await Self.entries(data, folder: folder)
+        let rows = try await Self.entries(data, folder: folder)
+        if generation == listingGeneration { children[folder] = rows }
     }
 
     nonisolated static func entries(_ data: Data, folder: String) async throws -> [ReviewNode] {
@@ -294,11 +304,11 @@ final class ReviewStore {
         return (result, previous)
     }
 
-    func refresh(base newBase: String? = nil, path: String? = nil, reset: Bool = false) async {
-        guard !editing, newBase == nil || !hasDrafts else { return }
+    func refresh(base newBase: String? = nil, path: String? = nil, reset: Bool = false, treeOnly: Bool = false) async {
+        guard treeOnly || (!editing && !saving), newBase == nil || !hasDrafts else { return }
         let token = UUID()
         epoch = token
-        pending?.cancel()
+        if !treeOnly { pending?.cancel() }
         loading = true
         defer { if epoch == token { loading = false } }
         do {
@@ -327,6 +337,7 @@ final class ReviewStore {
             }
             cache.removeAllObjects()
             if reset {
+                listingGeneration = UUID()
                 // Replace directory listings in place so expanded rows never flash empty.
                 children = children.filter { $0.key.isEmpty || expanded.contains($0.key) }
                 for folder in expanded.sorted() {
@@ -339,7 +350,7 @@ final class ReviewStore {
             }
             guard token == epoch else { return }
             if reset || first || children[""] == nil { try await list("") }
-            guard token == epoch else { return }
+            guard token == epoch, !treeOnly else { return }
             if first || newBase != nil { onlyChanges = !changes.isEmpty && path == nil }
             if newBase != nil {
                 tabModes.removeAll()
@@ -474,6 +485,53 @@ final class ReviewStore {
             resetDocument()
             if let next { select(next) }
         }
+    }
+
+    func deletionError(for row: ReviewNode) -> String? {
+        guard project?.canDelete == true else {
+            return String(localized: "Update the Erhu server and reopen Code Review to delete files and folders.")
+        }
+        guard base != "last", !row.id.isEmpty, !row.id.hasPrefix("/"),
+              !row.id.split(separator: "/", omittingEmptySubsequences: false).contains(where: {
+                  $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git"
+              }) else {
+            return String(localized: "This item can’t be deleted.")
+        }
+        if tabs.contains(where: { $0.port == 0 && row.contains($0.path) && isDirty($0) }) {
+            return String(localized: "Save or discard unsaved changes in this item before deleting it.")
+        }
+        return nil
+    }
+
+    func delete(_ row: ReviewNode) async {
+        guard !saving else { return }
+        if let reason = deletionError(for: row) { error = reason; return }
+        saving = true
+        do {
+            _ = try await remote.fetch("delete", row.id, base: base, dir: row.dir)
+        } catch {
+            // A timeout or a partial directory deletion needs a fresh listing.
+            await refresh(reset: true, treeOnly: true)
+            saving = false
+            self.error = error.localizedDescription
+            return
+        }
+        await refresh(reset: row.name == ".gitignore", treeOnly: true)
+        saving = false
+        didDelete(row)
+    }
+
+    func didDelete(_ row: ReviewNode) {
+        listingGeneration = UUID()
+        let parent = (row.id as NSString).deletingLastPathComponent
+        children[parent]?.removeAll { $0.id == row.id }
+        if row.dir {
+            children = children.filter { !row.contains($0.key) }
+            expanded = expanded.filter { !row.contains($0) }
+            collapsed = collapsed.filter { !row.contains($0) }
+        }
+        cache.removeAllObjects()
+        close(Set(tabs.filter { $0.port == 0 && row.contains($0.path) }))
     }
 
     func show(_ value: ReviewMode) {
