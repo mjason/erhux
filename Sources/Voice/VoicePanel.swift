@@ -227,29 +227,23 @@ struct VoiceLayer: View {
             } else if voice.insertion != voice.text {
                 Text("Insert replaces line breaks and tabs with spaces and removes control characters. Copy keeps the original text.").font(.caption)
             }
-            HStack(spacing: 8) {
-                #if os(iOS)
-                if let session { VoiceRecordButton(voice: voice, session: session, supplement: true) }
-                #else
-                Text(voice.text.isEmpty ? String(localized: "Hold \(VoiceShortcut.current.label) to talk") : String(localized: "Hold \(VoiceShortcut.current.label) to add more")).font(.caption).foregroundStyle(.secondary)
-                #endif
-                Spacer(minLength: 0)
-                Button {
-                    TerminalSession.copyText(voice.text)
-                    voice.message = String(localized: "Copied")
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    recordingControl
+                    Spacer(minLength: 0)
+                    copyButton
+                    insertButtons
                 }
-                .workspaceButtonStyle()
-                .disabled(voice.busy || voice.text.isEmpty)
-                if let session, voice.target != nil {
-                    Button("Insert in Terminal") {
-                        guard voice.canInsert(into: session.voiceTarget) else { return }
-                        session.terminal.pasteText(voice.insertion)
-                        voice.discard()
+                VStack(spacing: 8) {
+                    HStack {
+                        recordingControl
+                        Spacer(minLength: 0)
+                        copyButton
                     }
-                    .workspaceButtonStyle(prominent: true)
-                    .disabled(!voice.canInsert(into: session.voiceTarget))
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        insertButtons
+                    }
                 }
             }
             .buttonBorderShape(.capsule)
@@ -263,6 +257,63 @@ struct VoiceLayer: View {
         .frame(maxWidth: 536)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
         .shadow(color: .black.opacity(0.32), radius: 26, y: 12)
+    }
+
+    @ViewBuilder private var recordingControl: some View {
+        #if os(iOS)
+        if let session { VoiceRecordButton(voice: voice, session: session, supplement: true) }
+        #else
+        Text(voice.text.isEmpty ? String(localized: "Hold \(VoiceShortcut.current.label) to talk") : String(localized: "Hold \(VoiceShortcut.current.label) to add more"))
+            .font(.caption).foregroundStyle(.secondary)
+        #endif
+    }
+
+    private var actionLabelHeight: CGFloat? {
+        #if os(iOS)
+        30 // With the regular button insets, match the 44 pt microphone.
+        #else
+        nil
+        #endif
+    }
+
+    private var copyButton: some View {
+        Button {
+            TerminalSession.copyText(voice.text)
+            voice.message = String(localized: "Copied")
+        } label: {
+            Label("Copy", systemImage: "doc.on.doc")
+                .frame(minHeight: actionLabelHeight)
+        }
+        .workspaceButtonStyle()
+        .disabled(voice.busy || voice.text.isEmpty)
+    }
+
+    @ViewBuilder private var insertButtons: some View {
+        if let session, voice.target != nil {
+            Group {
+                Button {
+                    insert(into: session, submit: false)
+                } label: {
+                    Text("Insert").frame(minHeight: actionLabelHeight)
+                }
+                .workspaceButtonStyle()
+                .help("Insert in Terminal")
+                Button {
+                    insert(into: session, submit: true)
+                } label: {
+                    Label("Insert & Return", systemImage: "return")
+                        .frame(minHeight: actionLabelHeight)
+                }
+                .workspaceButtonStyle(prominent: true)
+            }
+            .disabled(!voice.canInsert(into: session.voiceTarget))
+        }
+    }
+
+    private func insert(into session: TerminalSession, submit: Bool) {
+        guard let mode = session.terminal.terminalInputStateSnapshot() else { return }
+        voice.insert(into: session.voiceTarget, bracketed: mode.bracketedPasteMode,
+                     submit: submit, send: session.terminal.send(data:))
     }
 
     private func headerButton(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {

@@ -1,6 +1,7 @@
 import AVFoundation
 import Observation
 import Speech
+import SwiftTerm
 
 struct VoiceTarget: Equatable {
     let connection: UUID
@@ -37,7 +38,7 @@ final class VoiceInput {
     var busy: Bool { phase == .recording || phase == .finishing }
     var panelVisible: Bool { phase == .editing || (busy && previous == .editing) }
     var insertion: String {
-        // Never submit commands, tab-complete or send escape sequences from a transcript.
+        // The transcript itself must never contain Return, Tab or escape sequences.
         var value = ""
         for scalar in text.unicodeScalars {
             if CharacterSet.newlines.contains(scalar) || scalar == "\t" { value.append(" ") }
@@ -49,6 +50,19 @@ final class VoiceInput {
     func canInsert(into current: VoiceTarget?) -> Bool {
         phase == .editing && target != nil && target == current &&
             !insertion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func insert(into current: VoiceTarget?, bracketed: Bool, submit: Bool,
+                send: (ArraySlice<UInt8>) -> Void) {
+        guard canInsert(into: current) else { return }
+        // SwiftTerm delivers pasteText asynchronously. Keep the paste and the
+        // optional Return in a single input batch, with Return outside the paste.
+        var bytes = bracketed ? EscapeSequences.bracketedPasteStart : []
+        bytes.append(contentsOf: insertion.utf8)
+        if bracketed { bytes.append(contentsOf: EscapeSequences.bracketedPasteEnd) }
+        if submit { bytes.append(0x0d) }
+        send(bytes[...])
+        discard()
     }
 
     func tryVoice() {

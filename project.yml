@@ -189,6 +189,18 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: ErhuX connects to your Erhu server on the local network.
+  ErhuXiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [iOSTests]
+    dependencies:
+      - target: ErhuX-iOS
+    settings:
+      base:
+        PRODUCT_NAME: ErhuXiOSTests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ErhuX.app/ErhuX"
+        PRODUCT_BUNDLE_IDENTIFIER: dev.erhux.client.ios-tests
+        INFOPLIST_FILE: ""
   ErhuXTests:
     type: bundle.unit-test
     platform: macOS
@@ -202,6 +214,12 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.erhux.client.tests
         INFOPLIST_FILE: ""
 schemes:
+  ErhuX-iOS:
+    build:
+      targets:
+        ErhuX-iOS: all
+    test:
+      targets: [ErhuXiOSTests]
   ErhuX-macOS:
     build:
       targets:

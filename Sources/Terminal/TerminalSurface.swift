@@ -190,9 +190,30 @@ final class MetalTerminalView: TerminalView {
     }
     #else
     var onPasteImage: ((UIImage) -> Void)?
-    var onCopy: (() -> Void)?
+    var onEndSelection: (() -> Void)?
+
+    nonisolated override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        // SwiftTerm can clear the range on tap, resize or incoming output.
+        // Read it on the main actor after SwiftTerm releases the terminal lock.
+        Task { @MainActor [weak self] in
+            guard let self, !self.allowMouseReporting, !self.selectionActive else { return }
+            self.onEndSelection?()
+        }
+    }
+
+    override func insertText(_ text: String) {
+        onEndSelection?()
+        super.insertText(text)
+    }
+
+    override func deleteBackward() {
+        onEndSelection?()
+        super.deleteBackward()
+    }
 
     override func paste(_ sender: Any?) {
+        onEndSelection?()
         if UIPasteboard.general.hasImages, let image = UIPasteboard.general.image, let onPasteImage {
             onPasteImage(image)
         } else {
@@ -201,9 +222,8 @@ final class MetalTerminalView: TerminalView {
     }
 
     override func copy(_ sender: Any?) {
-        guard getSelection()?.isEmpty == false else { return }
-        super.copy(sender)
-        onCopy?()
+        if getSelection()?.isEmpty == false { super.copy(sender) }
+        onEndSelection?()
     }
 
     override func didMoveToWindow() {

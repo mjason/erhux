@@ -149,6 +149,42 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(voice.text, "")
     }
 
+    @MainActor func testInsertAndReturnSubmitsOnlyAfterTheEditedPaste() async throws {
+        let target = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 3)
+        let other = VoiceTarget(connection: target.connection, session: "main", epoch: 1, tab: 4)
+        for bracketed in [false, true] {
+            for submit in [false, true] {
+                let voice = VoiceInput()
+                let (stream, sink) = VoiceAudio.makeStream()
+                var batches = [String]()
+                func insert(_ current: VoiceTarget?) {
+                    voice.insert(into: current, bracketed: bracketed, submit: submit) {
+                        batches.append(String(decoding: $0, as: UTF8.self))
+                    }
+                }
+                voice.start(target: target, provider: Example(), audio: stream)
+                voice.release()
+                insert(target)
+                sink.finish()
+                try await waitFor { voice.phase == .editing }
+                voice.text = "\n\t"
+                insert(target)
+                voice.text = "检查\n文件\t🐛\u{1b}\r"
+                insert(nil)
+                insert(other)
+                XCTAssertTrue(batches.isEmpty)
+                XCTAssertEqual(voice.phase, .editing)
+                insert(target)
+                insert(target)
+                let text = "检查 文件 🐛 "
+                let paste = bracketed ? "\u{1b}[200~\(text)\u{1b}[201~" : text
+                XCTAssertEqual(batches, [paste + (submit ? "\r" : "")])
+                XCTAssertEqual(voice.phase, .idle)
+                XCTAssertTrue(voice.text.isEmpty)
+            }
+        }
+    }
+
     @MainActor func testTapStopsOnceAndIgnoresTapsWhileFinishing() async throws {
         let voice = VoiceInput()
         let target = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 1)

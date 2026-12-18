@@ -134,6 +134,8 @@
 "Hostname or IP Address" = "主机名或 IP";
 "Hourly" = "小时版";
 "Import CA Certificate" = "导入 CA 证书";
+"Insert" = "插入";
+"Insert & Return" = "插入并回车";
 "Insert in Terminal" = "插入终端";
 "Insert replaces line breaks and tabs with spaces and removes control characters. Copy keeps the original text." = "插入时换行与制表符转为空格，并移除控制字符。复制保留原文。";
 "Invalid clipboard filename." = "剪贴板文件名无效。";

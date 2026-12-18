@@ -100,6 +100,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private var showingScrollback = false
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
     @ObservationIgnored private var connection: ErhuConnection?
+    @ObservationIgnored private var pendingPathCopy: CodexPathCopy?
     private var connectionID = UUID()
 
     var voiceTarget: VoiceTarget? {
@@ -166,6 +167,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             retry?.cancel()
             retry = nil
         } else if state == .attached {
+            endSelection()
             // Refresh the existing transport without sending keystrokes.
             connection?.resize(grid)
             terminal.requestRedraw()
@@ -205,18 +207,29 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     private(set) var selectingText = false
 
+    private func beginSelection() {
+        guard !selectingText else { return }
+        selectingText = true
+        terminal.allowMouseReporting = false
+    }
+
+    // SwiftTerm can start a selection from a double tap or the system menu
+    // without going through the keyboard toolbar.
+    func selectionFinished(source: TerminalView) {
+        beginSelection()
+    }
+
     func copyOrSelect() {
-        if terminal.getSelection()?.isEmpty == false {
+        if selectingText || terminal.selectionActive {
             terminal.copy(nil)
         } else {
-            selectingText = true
-            terminal.allowMouseReporting = false
+            beginSelection()
         }
     }
 
     func endSelection() {
-        guard selectingText else { return }
-        terminal.clearSelection()
+        guard selectingText || terminal.selectionActive else { return }
+        terminal.selectNone()
         terminal.allowMouseReporting = true
         selectingText = false
     }
@@ -236,7 +249,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         terminal.onPasteImage = { [weak self] image in
             self?.pasteAttachments { [try await ClipboardUpload.image(image)] }
         }
-        terminal.onCopy = { [weak self] in self?.endSelection() }
+        terminal.onEndSelection = { [weak self] in self?.endSelection() }
         #endif
         terminal.onRenderer = { [weak self] name in
             DispatchQueue.main.async { self?.renderer = name }
@@ -457,11 +470,12 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         outputQueue.async { [weak self] in
             feedSender.feed(byteArray: Array(data)[...])
             DispatchQueue.main.async { [weak self] in
-                #if os(macOS)
                 if let self, self.connectionID == currentID, !self.closing {
+                    #if os(macOS)
                     self.terminal.refreshPreeditPosition()
+                    #endif
+                    if let copy = self.pendingPathCopy { self.finishPathCopy(copy) }
                 }
-                #endif
                 consumed()
             }
         }
@@ -493,6 +507,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func cancelAttachmentPaste() {
+        pendingPathCopy = nil
         #if os(iOS)
         endSelection()
         #endif
@@ -618,7 +633,35 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         #if os(macOS)
         guard !terminal.suppressUncommittedInput else { return }
         #endif
+        if data.count == 1, data.first == UInt8(ascii: "c"), isCodexTab {
+            pendingPathCopy = CodexPathCopy(terminal: terminal, changeCount: Self.clipboardChangeCount)
+        }
         connection?.sendInput(Data(data))
+    }
+
+    private var isCodexTab: Bool {
+        guard let status = keyboardTabStatus, selectingTabID == nil,
+              let tab = status.tabs.first(where: { $0.id == status.activeTabID }) else { return false }
+        return tab.processName == "codex" || tab.processName == "codex-code-mode"
+    }
+
+    private static var clipboardChangeCount: Int {
+        #if os(macOS)
+        NSPasteboard.general.changeCount
+        #else
+        UIPasteboard.general.changeCount
+        #endif
+    }
+
+    private func finishPathCopy(_ copy: CodexPathCopy) {
+        guard ContinuousClock.now < copy.deadline, isCodexTab, terminal.window?.isKeyWindow == true else {
+            pendingPathCopy = nil
+            return
+        }
+        guard copy.confirmed(in: terminal) else { return }
+        pendingPathCopy = nil
+        guard Self.clipboardChangeCount == copy.changeCount else { return }
+        Self.copyText(copy.path)
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {}
@@ -638,6 +681,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func clipboardCopy(source: TerminalView, content: Data) {
         guard state == .attached, !closing, let text = String(data: content, encoding: .utf8) else { return }
+        pendingPathCopy = nil
         Self.copyText(text)
     }
 
