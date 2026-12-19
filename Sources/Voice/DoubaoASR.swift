@@ -26,6 +26,7 @@ enum VoiceError: LocalizedError {
 struct DoubaoASR: SpeechRecognitionProvider {
     let apiKey: String
     let resourceID: String
+    var hotwords: [String] = []
 
     var request: URLRequest {
         var request = URLRequest(url: URL(string: "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async")!)
@@ -41,7 +42,7 @@ struct DoubaoASR: SpeechRecognitionProvider {
         defer { session.invalidateAndCancel() }
         try await withTaskCancellationHandler {
             socket.resume()
-            try await socket.send(.data(DoubaoFrame.start))
+            try await socket.send(.data(try DoubaoFrame.start(hotwords: hotwords)))
             // The service acknowledges the configuration before accepting audio.
             let ack = try await receive(socket)
             guard !ack.last else { throw VoiceError.invalidResponse }
@@ -85,13 +86,20 @@ struct DoubaoASR: SpeechRecognitionProvider {
 }
 
 enum DoubaoFrame {
-    static let start: Data = {
-        let json = """
-        {"user":{"uid":"erhux"},"audio":{"format":"pcm","codec":"raw","rate":16000,"bits":16,"channel":1},
-         "request":{"model_name":"bigmodel","result_type":"full","enable_nonstream":false,"enable_punc":true}}
-        """
-        return encode(type: 0x11, sequence: 1, payload: Data(json.utf8))
-    }()
+    static func start(hotwords: [String] = []) throws -> Data {
+        var request: [String: Any] = ["model_name": "bigmodel", "result_type": "full",
+                                      "enable_nonstream": false, "enable_punc": true]
+        if !hotwords.isEmpty {
+            let context = try JSONSerialization.data(withJSONObject: ["hotwords": hotwords.map { ["word": $0] }])
+            request["corpus"] = ["context": String(decoding: context, as: UTF8.self)]
+        }
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "user": ["uid": "erhux"],
+            "audio": ["format": "pcm", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1],
+            "request": request
+        ])
+        return encode(type: 0x11, sequence: 1, payload: payload)
+    }
 
     // 200 ms of 16 kHz mono PCM16. Reserve the tail for the explicit final packet.
     struct Packets {

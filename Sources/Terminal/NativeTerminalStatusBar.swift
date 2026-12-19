@@ -64,8 +64,13 @@ struct NativeTerminalStatusBar: View {
                     }
                     #if os(iOS)
                     if snapshot.tabs.count > 1 { tabMenu }
+                    if session.supportsMonitor {
+                        monitorButton(height: size.height, summary: size.width >= 680 && voice.phase != .minimized ? snapshot.metrics : nil)
+                    }
                     #else
-                    if size.width >= 720, voice.phase != .minimized, let metrics = snapshot.metrics {
+                    if session.supportsMonitor {
+                        monitorButton(height: size.height, summary: size.width >= 720 && voice.phase != .minimized ? snapshot.metrics : nil)
+                    } else if size.width >= 720, voice.phase != .minimized, let metrics = snapshot.metrics {
                         Text(verbatim: metrics)
                             .monospacedDigit()
                             .foregroundStyle(WorkspaceTheme.secondary)
@@ -169,6 +174,25 @@ struct NativeTerminalStatusBar: View {
                 }
             }
         }
+    }
+
+    private func monitorButton(height: CGFloat, summary: String?) -> some View {
+        Button(action: session.toggleMonitor) {
+            HStack(spacing: 4) {
+                if let summary {
+                    Text(verbatim: summary).monospacedDigit().font(.caption)
+                } else {
+                    Image(systemName: "waveform.path.ecg")
+                }
+            }
+            .foregroundStyle(session.monitor == nil ? WorkspaceTheme.secondary : WorkspaceTheme.accent)
+            .frame(minWidth: height, minHeight: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Resource Monitor")
+        .accessibilityValue(snapshot.metrics ?? "")
+        .help("Resource Monitor")
     }
 
     private func spcButton(height: CGFloat) -> some View {

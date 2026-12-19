@@ -45,6 +45,7 @@ struct ErhuFrame: Sendable {
         case clipboardFileUpload = 26
         case workspace = 32
         case resume = 33
+        case spcAction = 34, metricsSubscription, metricsSample
         case attachWithCapabilities = 27, readyWithCapabilities, statusSnapshot, selectTab, statusResult
     }
 
@@ -141,6 +142,11 @@ struct InputMethodEvent: Equatable, Sendable {
     enum Action: UInt8, Sendable { case restore = 0, ascii = 1 }
     let action: Action
     let scope: Data
+
+    init(localScope: UUID) {
+        action = .ascii
+        scope = Data(localScope.uuidString.replacingOccurrences(of: "-", with: "").utf8)
+    }
 
     init(payload: Data) throws {
         guard payload.count == 33, let first = payload.first, let action = Action(rawValue: first),

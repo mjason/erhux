@@ -12,7 +12,24 @@ struct TerminalKeyBar: View {
 
     var body: some View {
         Group {
-            if session.selectingText && !voice.busy {
+            if session.spcMenu != nil {
+                HStack(spacing: 0) {
+                    key("Esc", description: "Escape", action: session.closeSPC)
+                    key(String(localized: "Back"), icon: "chevron.backward") { session.handleSPCKey("\u{7f}") }
+                    key(String(localized: "Up Arrow"), icon: "arrow.up") { session.handleSPCKey("\u{1b}[A") }
+                    key(String(localized: "Down Arrow"), icon: "arrow.down") { session.handleSPCKey("\u{1b}[B") }
+                    key(String(localized: "Return"), icon: "return") { session.handleSPCKey("\r") }
+                }
+            } else if session.monitor != nil {
+                HStack(spacing: 0) {
+                    key(String(localized: "Show or Hide Keyboard"), icon: "keyboard") {
+                        if session.terminal.isFirstResponder { _ = session.terminal.resignFirstResponder() }
+                        else { _ = session.terminal.becomeFirstResponder() }
+                    }
+                    key("SPC", description: String(localized: "SPC menu, Control D")) { session.openSPC() }
+                    key("Esc", description: "Escape", action: session.closeMonitor)
+                }
+            } else if session.selectingText && !voice.busy {
                 selectionBar
             } else {
                 ViewThatFits(in: .horizontal) {

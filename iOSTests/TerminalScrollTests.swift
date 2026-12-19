@@ -19,6 +19,31 @@ final class TerminalScrollTests: XCTestCase {
         XCTAssertEqual(session.terminal.panGestureRecognizer.minimumNumberOfTouches, 2, file: file, line: line)
     }
 
+    func testSPCConsumesSoftwareKeyboardAndBackspaceLocally() async throws {
+        let session = attachedSession()
+        // SwiftTerm dispatches the mouse-mode change from feed() to the main queue.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        assertScrolling(session)
+        let target = try XCTUnwrap(NativeSPC(epoch: 1, tab: 2, pane: 0, paths: ["w", "wm", "wmj"]))
+        var menu = NativeSPC.Menu(definition: target)
+        var effect = NativeSPC.Menu.Effect.stay
+        session.terminal.onSPCKey = { input in
+            effect = menu.handle(input)
+            return true
+        }
+        session.terminal.insertText("w")
+        session.terminal.insertText("m")
+        XCTAssertEqual(menu.page, "wm")
+        session.terminal.deleteBackward()
+        XCTAssertEqual(menu.page, "w")
+        session.terminal.insertText("m")
+        session.terminal.insertText("j")
+        XCTAssertEqual(effect, .run("wmj"))
+        assertScrolling(session)
+    }
+
     func testSystemSelectionEndsOnSceneReturn() {
         let session = attachedSession()
         session.terminal.selectAll(nil)

@@ -53,7 +53,7 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(service.request.value(forHTTPHeaderField: "X-Api-Key"), "fixture")
         XCTAssertNotEqual(service.request.value(forHTTPHeaderField: "X-Api-Request-Id"),
                           service.request.value(forHTTPHeaderField: "X-Api-Request-Id"))
-        let first = DoubaoFrame.start
+        let first = try DoubaoFrame.start()
         XCTAssertEqual(Array(first.prefix(8)), [17, 17, 16, 0, 0, 0, 0, 1])
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: first.dropFirst(12)) as? [String: Any])
         let request = try XCTUnwrap(payload["request"] as? [String: Any])
@@ -102,7 +102,7 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor func testManualStopEditingMinimizeAndSafeInsertion() async throws {
-        let voice = VoiceInput()
+        let voice = VoiceInput(loadRefiner: { nil })
         let target = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 3)
         let (stream, sink) = VoiceAudio.makeStream()
         voice.start(target: target, provider: Example(), audio: stream)
@@ -154,7 +154,7 @@ final class VoiceTests: XCTestCase {
         let other = VoiceTarget(connection: target.connection, session: "main", epoch: 1, tab: 4)
         for bracketed in [false, true] {
             for submit in [false, true] {
-                let voice = VoiceInput()
+                let voice = VoiceInput(loadRefiner: { nil })
                 let (stream, sink) = VoiceAudio.makeStream()
                 var batches = [String]()
                 func insert(_ current: VoiceTarget?) {
@@ -186,7 +186,7 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor func testTapStopsOnceAndIgnoresTapsWhileFinishing() async throws {
-        let voice = VoiceInput()
+        let voice = VoiceInput(loadRefiner: { nil })
         let target = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 1)
         let (stream, sink) = VoiceAudio.makeStream()
         voice.start(target: target, provider: Example(), audio: stream)
@@ -214,7 +214,7 @@ final class VoiceTests: XCTestCase {
 
     @MainActor func testAppleTrialHasNoKeyOrInsertionTarget() async throws {
         XCTAssertTrue(try VoiceProvider.apple.recognizer() is AppleASR)
-        let voice = VoiceInput()
+        let voice = VoiceInput(loadRefiner: { nil })
         voice.tryVoice()
         let terminal = VoiceTarget(connection: UUID(), session: "main", epoch: 1, tab: 1)
         let (stream, sink) = VoiceAudio.makeStream()
@@ -229,6 +229,120 @@ final class VoiceTests: XCTestCase {
         voice.restore()
         XCTAssertNil(voice.target)
         XCTAssertFalse(voice.canInsert(into: nil))
+    }
+
+    func testNoRefinementWithoutKeyOrAfterEndpointChange() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = try DeepSeekRefinement.endpoint("")
+        func config(_ key: String) throws -> VoiceRefiner? {
+            let data = try JSONEncoder().encode(DeepSeekRefinement.Credential(endpoint: url, key: key))
+            return try DeepSeekRefinement.configured(data: data, defaults: defaults)
+        }
+        XCTAssertNil(try DeepSeekRefinement.configured(data: nil, defaults: defaults))
+        XCTAssertNil(try config("  "))
+        XCTAssertNotNil(try config("test"))
+        defaults.set("https://example.com", forKey: DeepSeekRefinement.addressKey)
+        XCTAssertThrowsError(try config("test"))
+        XCTAssertThrowsError(try VoiceSecret.validate("test key"))
+    }
+
+    func testEnglishCleanupInstructionsPreserveChineseInput() throws {
+        let url = try DeepSeekRefinement.endpoint("")
+        let client = DeepSeekRefinement(credential: .init(endpoint: url, key: "test"), prompt: DeepSeekRefinement.defaultPrompt)
+        let input = "先别改代码，看看 SwiftUI 为什么会跳到顶部。"
+        let data = try XCTUnwrap(client.request(for: input).httpBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let instructions = try XCTUnwrap(body["instructions"] as? String)
+        XCTAssertTrue(instructions.contains("speaker's original language"))
+        XCTAssertEqual(body["input"] as? String, input)
+    }
+
+    func testDeepSeekResponsesAPI() throws {
+        let url = try DeepSeekRefinement.endpoint("https://example.com/v1/")
+        XCTAssertEqual(url.absoluteString, "https://example.com/v1/responses")
+        XCTAssertEqual(try DeepSeekRefinement.endpoint(url.absoluteString + "/"), url)
+        XCTAssertEqual(try DeepSeekRefinement.endpoint(" ").absoluteString, "https://api.deepseek.com/responses")
+        for bad in ["http://example.com", "https://user@example.com", "https://example.com?a=b", "file:///tmp/a"] {
+            XCTAssertThrowsError(try DeepSeekRefinement.endpoint(bad))
+        }
+        let client = DeepSeekRefinement(credential: .init(endpoint: url, key: "test"), prompt: "只补标点")
+        let request = try client.request(for: "修复 foo.bar()")
+        XCTAssertEqual(request.url, url)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, "deepseek-flash")
+        XCTAssertEqual(body["input"] as? String, "修复 foo.bar()")
+        XCTAssertEqual(body["instructions"] as? String, "只补标点")
+        XCTAssertEqual(body["reasoning"] as? [String: String], ["effort": "none"])
+        let response = """
+        {"status":"completed","output":[
+            {"type":"reasoning","content":[{"type":"reasoning_text","text":"ignored"}]},
+            {"type":"message","role":"assistant","content":[
+              {"type":"output_text","text":"修复 "},{"type":"output_text","text":"foo.bar()。"}]}]}
+        """
+        XCTAssertEqual(try DeepSeekRefinement.result(Data(response.utf8), status: 200), "修复 foo.bar()。")
+        for code in [401, 403, 429, 500] {
+            XCTAssertThrowsError(try DeepSeekRefinement.result(Data(response.utf8), status: code))
+        }
+        for broken in ["{}", response.replacingOccurrences(of: "completed", with: "incomplete"),
+                       response.replacingOccurrences(of: "output_text", with: "refusal")] {
+            XCTAssertThrowsError(try DeepSeekRefinement.result(Data(broken.utf8), status: 200))
+        }
+    }
+
+    @MainActor func testRefineOnlyFinalNewSpeechAndRestoreOriginal() async throws {
+        let voice = VoiceInput(loadRefiner: {
+            return { input in
+                XCTAssertEqual(input, "最终结果")
+                return "规整结果。"
+            }
+        })
+        voice.tryVoice()
+        voice.text = "保留手动输入 🐛"
+        let (stream, sink) = VoiceAudio.makeStream()
+        voice.start(target: nil, provider: Example(), audio: stream)
+        sink.yield(Data("临时识别".utf8))
+        try await waitFor { voice.text.hasSuffix("临时识别") }
+        voice.release()
+        sink.finish()
+        try await waitFor { voice.phase == .editing }
+        XCTAssertEqual(voice.text, "保留手动输入 🐛规整结果。")
+        voice.useOriginal()
+        XCTAssertEqual(voice.text, "保留手动输入 🐛最终结果")
+        XCTAssertNil(voice.original)
+        XCTAssertEqual(voice.selection.location, voice.text.utf16.count)
+    }
+
+    @MainActor func testRefinementErrorAndSkipKeepDraft() async throws {
+        let failure = VoiceInput(loadRefiner: { { _ in throw URLError(.timedOut) } })
+        let skip = VoiceInput(loadRefiner: { { _ in
+            try? await Task.sleep(for: .seconds(5))
+            return "迟到的结果"
+        } })
+        for voice in [failure, skip] {
+            let target = VoiceTarget(connection: UUID(), session: "a", epoch: 1, tab: 1)
+            let (stream, sink) = VoiceAudio.makeStream()
+            voice.start(target: target, provider: Example(), audio: stream)
+            voice.release()
+            sink.finish()
+            if voice === skip {
+                try await waitFor { voice.phase == .refining }
+                XCTAssertTrue(voice.panelVisible)
+                XCTAssertFalse(voice.canInsert(into: target))
+                voice.useOriginal()
+            }
+            try await waitFor { voice.phase == .editing }
+            XCTAssertEqual(voice.text, "最终结果")
+            XCTAssertTrue(voice.canInsert(into: target))
+            voice.text = "手动编辑"
+            try await Task.sleep(for: .milliseconds(25))
+            XCTAssertEqual(voice.text, "手动编辑")
+        }
+        XCTAssertNotNil(failure.message)
+        XCTAssertNil(skip.message)
     }
 
     func testCaptureConvertsStereoAndRetainsSilence() async throws {

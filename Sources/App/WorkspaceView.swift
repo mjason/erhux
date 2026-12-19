@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     #endif
 
     @State private var voice = VoiceInput()
+    @State private var showVoiceHistory = false
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
     @State private var voiceShortcut = VoiceShortcut.current
@@ -100,6 +101,8 @@ struct WorkspaceView: View {
 
     private func openReview(_ path: String? = nil) {
         guard !reviewing, !voice.busy, !voice.panelVisible, session.state == .attached, let remote = session.reviewRemote else { return }
+        session.closeSPC()
+        session.closeMonitor()
         if review?.remote.profile != remote.profile
             || (review?.hasDrafts != true && review?.editing != true && review?.initialDirectory != remote.root)
             || review?.remote.token != remote.token {
@@ -122,6 +125,22 @@ struct WorkspaceView: View {
 
     private func closeReview() {
         reviewing = false
+        updateProjectWords()
+    }
+
+    private func updateProjectWords() {
+        voice.projectWords = []
+        guard let directory = session.nativeStatus?.activeDirectory, !directory.isEmpty else { return }
+        let name = (directory as NSString).lastPathComponent
+        guard let review, review.remote.profile == session.profile,
+              review.initialDirectory == directory || review.project?.root == directory else {
+            voice.projectWords = [name]
+            return
+        }
+        let files = [(review.file as NSString).lastPathComponent] + review.tabs.map(\.name)
+            + review.visible.lazy.filter { !$0.ignored && !$0.dir }.prefix(48).map(\.name)
+        let source = review.mode == .source && !review.loading ? review.source : ""
+        voice.projectWords = VoiceVocabulary.projectWords(name: name, files: files, source: source)
     }
 
     private func restoreTerminalFocus() {
@@ -168,8 +187,11 @@ struct WorkspaceView: View {
             }
         }
         .overlay { VoiceLayer(voice: voice, session: session) }
+        .onAppear { voice.prepareMicrophone() }
         .onChange(of: voice.panelVisible) { _, visible in
             if visible {
+                session.closeSPC()
+                session.closeMonitor()
                 #if os(macOS)
                 if session.terminal.window?.firstResponder === session.terminal {
                     session.terminal.window?.makeFirstResponder(nil)
@@ -183,14 +205,20 @@ struct WorkspaceView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { voice.interrupt() }
+            if phase != .active {
+                session.closeSPC()
+                if phase == .background || session.monitor?.pinned == false { session.closeMonitor() }
+                voice.interrupt()
+            }
         }
-        .onChange(of: session.voiceTarget) { _, _ in voice.interrupt() }
-        .onChange(of: sheet?.id) { _, id in if id != nil { voice.interrupt() } }
+        .onChange(of: session.voiceTarget) { _, _ in voice.interrupt(); updateProjectWords() }
+        .onChange(of: session.nativeStatus?.activeDirectory, initial: true) { _, _ in updateProjectWords() }
+        .sheet(isPresented: $showVoiceHistory) { VoiceHistoryView(voice: voice, session: session) }
+        .onChange(of: sheet?.id) { _, id in if id != nil { session.closeSPC(); session.closeMonitor(); voice.interrupt() } }
         #if os(macOS)
         .background(VoiceKeyMonitor(handle: handleVoiceKey))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { event in
-            if let window = event.object as? NSWindow, window === session.terminal.window { voice.interrupt() }
+            if let window = event.object as? NSWindow, window === session.terminal.window { session.closeSPC(); voice.interrupt() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
             if let window = event.object as? NSWindow, window === session.terminal.window { voiceShortcut = .current }
@@ -284,6 +312,11 @@ struct WorkspaceView: View {
             Button("OK", role: .cancel) { session.takeoverError = nil }
         } message: {
             Text(session.takeoverError ?? "")
+        }
+        .alert("SPC Command Unavailable", isPresented: $session.spcFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check the active session and pane, then open SPC again.")
         }
         .alert("Couldn’t Switch Tabs", isPresented: Binding(
             get: { session.tabSelectionError != nil },
@@ -392,6 +425,17 @@ struct WorkspaceView: View {
                 .opacity(session.state == .idle ? 0 : 1)
                 .allowsHitTesting(session.state == .attached)
                 .accessibilityHidden(session.state == .idle)
+            if #available(macOS 15, iOS 18, *), let monitor = session.monitor, session.spcMenu == nil {
+                HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
+                    .transition(.opacity)
+            }
+            if let menu = session.spcMenu {
+                NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
+                    guard session.spcMenu?.page == item.parent else { return }
+                    session.handleSPCKey(item.key)
+                }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
+                    .transition(.opacity)
+            }
             if session.state.canConnect {
                 connectCard
             } else if session.state == .connecting {
@@ -408,7 +452,7 @@ struct WorkspaceView: View {
 
     #if os(macOS)
     private func handleVoiceKey(_ event: NSEvent) -> Bool {
-        guard sheet == nil, !voice.showSettings else { return false }
+        guard sheet == nil, !voice.showSettings, !showVoiceHistory else { return false }
         let enabled = voice.panelVisible || (!reviewing && session.terminal.window?.firstResponder === session.terminal)
         return voice.handleKey(event, shortcut: voiceShortcut, enabled: enabled, target: session.voiceTarget)
     }
@@ -440,8 +484,10 @@ struct WorkspaceView: View {
                     Button("Detach Session", systemImage: "rectangle.portrait.and.arrow.right") { session.disconnect() }
                 }
             }
-            #if os(iOS)
             Section("Local Settings") {
+                Button("Dictation History", systemImage: "clock.arrow.circlepath") { showVoiceHistory = true }
+                    .disabled(voice.busy)
+                #if os(iOS)
                 Button("Voice Input…", systemImage: "mic") { voice.showSettings = true }
                     .disabled(voice.busy)
                 if let privacyURL = URL(string: "https://github.com/mjason/erhux/blob/main/PRIVACY.md") {
@@ -449,8 +495,8 @@ struct WorkspaceView: View {
                         Label("Privacy Policy", systemImage: "hand.raised")
                     }
                 }
+                #endif
             }
-            #endif
         } label: {
             Label("Servers", systemImage: "server.rack")
                 #if os(iOS)

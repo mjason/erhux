@@ -10,10 +10,12 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     enum Event {
-        case attached(client: String, resumeID: Data?)
+        case attached(client: String, resumeID: Data?, nativeMetrics: Bool)
+        case metrics(UInt32, HostMetrics?)
         case output(Data, consumed: @Sendable () -> Void)
         case inputMethod(InputMethodEvent)
         case nativeStatus(NativeStatusSnapshot?)
+        case spcFailed
         case selectingTab(UInt64?)
         case tabSelectionFailed(String)
         case takeoverCompleted(detached: UInt16)
@@ -57,10 +59,13 @@ final class ErhuConnection: @unchecked Sendable {
     private let resumeID: Data?
     private var usesCapabilities: Bool { requestsNativeStatus || requestsResume }
     private var nativeStatusEnabled = false
+    private var nativeSPCEnabled = false
+    private var nativeMetricsEnabled = false
+    private var pendingSPC: Set<UInt32> = []
     private var statusChannelClosed = false
     private var statusWriter: AsyncStream<ErhuFrame>.Continuation?
     private var statusSnapshot: NativeStatusSnapshot?
-    private var nextTabRequestID: UInt32 = 0
+    private var nextStatusRequestID: UInt32 = 0
     private var pendingTabRequest: UInt32?
     private var sawAttachResponse = false
 
@@ -103,7 +108,7 @@ final class ErhuConnection: @unchecked Sendable {
             return .attach(token: token, size: grid, name: name, inputMethod: negotiatesInputMethod)
         }
         var capabilities: ErhuCapabilities = []
-        if requestsNativeStatus { capabilities.insert(.nativeStatus) }
+        if requestsNativeStatus { capabilities.formUnion([.nativeStatus, .nativeSPC, .nativeMetrics]) }
         if requestsResume || resumeID != nil { capabilities.insert(.sessionResume) }
         if negotiatesInputMethod { capabilities.insert(.inputMethod) }
         return .attach(token: token, size: grid, name: name, capabilities: capabilities, resumeID: resumeID)
@@ -131,15 +136,37 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
+    func setMetricsSubscription(_ id: UInt32) {
+        queue.async { [self] in
+            guard attached, !detaching, !ended, nativeMetricsEnabled, !statusChannelClosed else { return }
+            statusWriter?.yield(.metricsSubscription(id))
+        }
+    }
+
+    func performSPC(_ path: String, target: NativeSPC) {
+        queue.async { [self] in
+            guard attached, !detaching, !ended, nativeSPCEnabled, !statusChannelClosed,
+                  let statusWriter, statusSnapshot?.spc == target, pendingTabRequest == nil,
+                  pendingSPC.count < 8, target.items.contains(where: { $0.id == path }),
+                  !target.hasChildren(path) else {
+                report(.spcFailed)
+                return
+            }
+            nextStatusRequestID &+= 1
+            pendingSPC.insert(nextStatusRequestID)
+            statusWriter.yield(.spcAction(requestID: nextStatusRequestID, target: target, path: path))
+        }
+    }
+
     func selectTab(_ id: UInt64, epoch: UInt64) {
         queue.async { [self] in
             guard attached, !detaching, !ended, nativeStatusEnabled, !statusChannelClosed, pendingTabRequest == nil,
                   let statusWriter, let statusSnapshot, statusSnapshot.version.epoch == epoch,
                   statusSnapshot.barRow != nil, statusSnapshot.activeTabID != id,
                   statusSnapshot.tabs.contains(where: { $0.id == id }) else { return }
-            nextTabRequestID &+= 1
-            statusWriter.yield(.selectTab(requestID: nextTabRequestID, epoch: epoch, tabID: id))
-            pendingTabRequest = nextTabRequestID
+            nextStatusRequestID &+= 1
+            statusWriter.yield(.selectTab(requestID: nextStatusRequestID, epoch: epoch, tabID: id))
+            pendingTabRequest = nextStatusRequestID
             report(.selectingTab(id))
         }
     }
@@ -444,6 +471,14 @@ final class ErhuConnection: @unchecked Sendable {
                                     acceptStatusSnapshot(snapshot)
                                 }
                             }
+                        case .metricsSample:
+                            guard frame.payload.count >= 4 else { throw ErhuError.invalidFrame }
+                            let id = frame.payload.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+                            let sample = HostMetrics.decode(frame.payload.dropFirst(4))
+                            queue.async { [self] in
+                                guard tunnelAttempt == attempt, nativeMetricsEnabled, !ended, !detaching else { return }
+                                report(.metrics(id, sample))
+                            }
                         case .statusResult:
                             let result = try JSONDecoder().decode(NativeStatusResult.self, from: frame.payload)
                             queue.async { [self] in
@@ -465,7 +500,9 @@ final class ErhuConnection: @unchecked Sendable {
         }
     }
 
-    private func acceptStatusSnapshot(_ snapshot: NativeStatusSnapshot) {
+    private func acceptStatusSnapshot(_ incoming: NativeStatusSnapshot) {
+        var snapshot = incoming
+        if attached && !nativeSPCEnabled { snapshot.spc = nil }
         if attached && !nativeStatusEnabled { return }
         if statusSnapshot?.version.epoch != snapshot.version.epoch, pendingTabRequest != nil {
             pendingTabRequest = nil
@@ -479,6 +516,10 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     private func acceptStatusResult(_ result: NativeStatusResult) {
+        if pendingSPC.remove(result.requestId) != nil {
+            if result.status != .ok { report(.spcFailed) }
+            return
+        }
         guard nativeStatusEnabled, pendingTabRequest == result.requestId else { return }
         pendingTabRequest = nil
         report(.selectingTab(nil))
@@ -493,6 +534,9 @@ final class ErhuConnection: @unchecked Sendable {
         statusWriter?.finish()
         statusWriter = nil
         statusSnapshot = nil
+        nativeSPCEnabled = false
+        nativeMetricsEnabled = false
+        pendingSPC.removeAll()
         pendingTabRequest = nil
         statusChannelClosed = false
     }
@@ -579,6 +623,9 @@ final class ErhuConnection: @unchecked Sendable {
             guard resumeID == nil || resumeID == returnedID else { throw ErhuError.resumeExpired }
             negotiatesInputMethod = negotiatesInputMethod && enabled.contains(.inputMethod)
             nativeStatusEnabled = enabled.contains(.nativeStatus)
+            nativeMetricsEnabled = nativeStatusEnabled && enabled.contains(.nativeMetrics)
+            nativeSPCEnabled = nativeStatusEnabled && enabled.contains(.nativeSPC)
+            if !nativeSPCEnabled { statusSnapshot?.spc = nil }
             if !nativeStatusEnabled { clearStatusChannel() }
             try finishAttach(name: name, resumeID: returnedID)
         case (.terminal, .takeoverResult) where attached:
@@ -603,7 +650,7 @@ final class ErhuConnection: @unchecked Sendable {
         deadline?.cancel()
         if nativeStatusEnabled && statusChannelClosed { throw ErhuError.nativeStatusLost }
         attached = true
-        report(.attached(client: String(decoding: name, as: UTF8.self), resumeID: resumeID))
+        report(.attached(client: String(decoding: name, as: UTF8.self), resumeID: resumeID, nativeMetrics: nativeMetricsEnabled))
         guard nativeStatusEnabled else { return }
         if let statusSnapshot { report(.nativeStatus(statusSnapshot)) }
         else { scheduleTimeout(seconds: 8, error: .nativeStatusLost) }

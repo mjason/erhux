@@ -95,6 +95,11 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private(set) var clientName = ""
     private(set) var profile: ServerProfile?
     private(set) var nativeStatus: NativeStatusSnapshot?
+    private(set) var supportsMonitor = false
+    private(set) var monitor: HostMonitor?
+    private var monitorID: UInt32 = 0
+    private(set) var spcMenu: NativeSPC.Menu?
+    var spcFailed = false
     private(set) var selectingTabID: UInt64?
     var tabSelectionError: String?
     private var showingScrollback = false
@@ -240,10 +245,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         terminal = MetalTerminalView(frame: .init(x: 0, y: 0, width: 720, height: 440), font: nil)
         WorkspaceTheme.configure(terminal)
         terminal.terminalDelegate = self
+        terminal.onSPCKey = { [weak self] key in self?.handleSPCKey(key) ?? false }
         terminal.watchFilePaths { [weak self] path in self?.reviewPath = path }
         #if os(macOS)
         terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
-        terminal.onOpenSPC = { [weak self] in self?.openSPC() ?? false }
         terminal.onTabShortcut = { [weak self] in self?.selectTab(using: $0) ?? false }
         #else
         terminal.onPasteImage = { [weak self] image in
@@ -310,6 +315,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func selectTab(_ tabID: UInt64, epoch: UInt64) {
+        closeSPC()
         guard state == .attached, !closing, !showingScrollback else { return }
         #if os(macOS)
         terminal.window?.makeFirstResponder(terminal)
@@ -349,6 +355,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func disconnect() {
+        closeMonitor()
+        closeSPC()
         cancelAttachmentPaste()
         #if os(iOS)
         cancelRecovery()
@@ -374,7 +382,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     private func handle(_ event: ErhuConnection.Event) {
         switch event {
-        case .attached(let name, let resumeID):
+        case .metrics(let id, let sample):
+            monitor?.receive(sample, subscription: id)
+        case .attached(let name, let resumeID, let nativeMetrics):
             if state != .disconnecting {
                 #if os(iOS)
                 // Leave the existing terminal visible until admission succeeds.
@@ -384,8 +394,12 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 recovering = false
                 resume.reset()
                 #endif
+                supportsMonitor = nativeMetrics
                 clientName = name
                 state = .attached
+                // The terminal can complete its first layout during the handshake.
+                let dimensions = terminal.terminalDimensions
+                grid = TerminalGrid(columns: dimensions.cols, rows: dimensions.rows)
                 connection?.resize(grid)
             }
         case .output(let data, let consumed):
@@ -400,6 +414,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 snapshot?.activeTabID != nativeStatus?.activeTabID {
                 cancelAttachmentPaste()
             }
+            if snapshot?.spc != spcMenu?.definition { closeSPC() }
+            if snapshot == nil { closeMonitor() }
             nativeStatus = snapshot
             #if os(iOS)
             if let snapshot, !snapshot.session.isEmpty {
@@ -412,6 +428,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 lastTab = snapshot.activeTabID
             }
             #endif
+        case .spcFailed:
+            if state == .attached, !closing { spcFailed = true }
         case .selectingTab(let tabID):
             selectingTabID = tabID
         case .tabSelectionFailed(let message):
@@ -501,6 +519,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     private func resetNativeStatus() {
+        closeMonitor()
+        supportsMonitor = false
+        closeSPC()
+        spcFailed = false
         nativeStatus = nil
         selectingTabID = nil
         tabSelectionError = nil
@@ -605,13 +627,79 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         connection?.takeOver(grid)
     }
 
+    func toggleMonitor() {
+        if monitor != nil { closeMonitor(); return }
+        guard supportsMonitor, state == .attached, !closing, let connection, nativeStatus != nil else { return }
+        closeSPC()
+        monitorID = monitorID == .max ? 1 : monitorID + 1
+        monitor = HostMonitor(subscription: monitorID)
+        connection.setMetricsSubscription(monitorID)
+    }
+
+    func closeMonitor() {
+        guard monitor != nil else { return }
+        monitor = nil
+        connection?.setMetricsSubscription(0)
+    }
+
     @discardableResult
     func openSPC() -> Bool {
         guard state == .attached, !closing, connection != nil else { return false }
         #if os(macOS)
         terminal.window?.makeFirstResponder(terminal)
         #endif
-        sendKey([4])
+        if monitor?.pinned == false { closeMonitor() }
+        if spcMenu != nil {
+            closeSPC()
+        } else if let definition = nativeStatus?.spc {
+            guard selectingTabID == nil else { return true }
+            spcMenu = NativeSPC.Menu(definition: definition)
+            #if os(macOS)
+            if profile?.usesSPCInputMethod == true {
+                terminal.handleSPCInputSource(InputMethodEvent(localScope: UUID()))
+            }
+            #endif
+        } else {
+            connection?.sendInput(Data([4]))
+        }
+        return true
+    }
+
+    func closeSPC() {
+        guard spcMenu != nil else { return }
+        spcMenu = nil
+        #if os(macOS)
+        terminal.resetSPCInputSource()
+        #endif
+    }
+
+    func highlightSPC(_ path: String) {
+        spcMenu?.highlight(path)
+    }
+
+    @discardableResult
+    func handleSPCKey(_ input: String) -> Bool {
+        if input == "\u{04}" { return openSPC() }
+        if spcMenu == nil, let monitor, !monitor.pinned {
+            switch input {
+            case "\u{1b}", "q": closeMonitor()
+            case "j", "\u{1b}[B", "\u{1b}OB": monitor.scrollSteps += 1
+            case "k", "\u{1b}[A", "\u{1b}OA": monitor.scrollSteps -= 1
+            case "\r", "\n": monitor.showCores.toggle()
+            default: break
+            }
+            return true
+        }
+        guard var menu = spcMenu else { return false }
+        switch menu.handle(input) {
+        case .stay: spcMenu = menu
+        case .close: closeSPC()
+        case .run(let path):
+            closeSPC()
+            guard menu.definition == nativeStatus?.spc, state == .attached, !closing else { return true }
+            if path == "m", supportsMonitor { toggleMonitor() }
+            else { connection?.performSPC(path, target: menu.definition) }
+        }
         return true
     }
 

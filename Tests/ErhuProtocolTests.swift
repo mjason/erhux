@@ -100,6 +100,48 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(file.payload, token + Data(name.utf8))
     }
 
+    func testSPCWireTargetAndOptionalDefinition() throws {
+        let json = #"{"epoch":"8","revision":"1","session":"main","activeTabId":"9","barRow":23,"part":0,"parts":1,"tabs":[{"id":"9","title":"Tab"}],"spcPane":10,"spc":["n","w","wm","wmh"]}"#
+        var assembler = NativeStatusSnapshot.Assembler()
+        let snapshot = try XCTUnwrap(assembler.append(Data(json.utf8)))
+        let target = try XCTUnwrap(snapshot.spc)
+        XCTAssertEqual(target.pane, 10)
+        let frame = ErhuFrame.spcAction(requestID: 7, target: target, path: "wmh")
+        XCTAssertEqual(frame.kind.rawValue, 34)
+        XCTAssertEqual(Array(frame.payload), [0,0,0,7, 0,0,0,0,0,0,0,8, 0,0,0,0,0,0,0,9, 0,0,0,10, 119,109,104])
+        for paths in [[], ["n","n"], ["wmh"], ["w"], ["w","wm"], ["unknown"]] {
+            XCTAssertNil(NativeSPC(epoch: 8, tab: 9, pane: 10, paths: paths))
+        }
+        XCTAssertNil(NativeSPC(epoch: 8, tab: 9, pane: nil, paths: ["n"]))
+        XCTAssertNil(NativeSPC(epoch: 8, tab: nil, pane: 10, paths: ["n"]))
+    }
+
+    func testSPCKeyboardPathsAndLocalNavigation() throws {
+        let paths = ["s","v","p","t","n","c","w","e","/","m","wm","wr","wf","wa","wx",
+                     "wmh","wmj","wmk","wml","wrg","wrs","en","es","em","ed","et"]
+        let target = try XCTUnwrap(NativeSPC(epoch: 1, tab: 2, pane: 0, paths: paths))
+        for leaf in paths where !target.hasChildren(leaf) {
+            var menu = NativeSPC.Menu(definition: target)
+            for key in leaf.dropLast() { XCTAssertEqual(menu.handle(String(key)), .stay) }
+            XCTAssertEqual(menu.handle(String(leaf.suffix(1))), .run(leaf))
+        }
+        var menu = NativeSPC.Menu(definition: target)
+        menu.highlight("w")
+        XCTAssertEqual(menu.handle("\u{1b}[C"), .stay)
+        XCTAssertEqual(menu.page, "w")
+        XCTAssertEqual(menu.handle("j"), .stay)
+        XCTAssertEqual(menu.handle("\r"), .stay)
+        XCTAssertEqual(menu.page, "wr")
+        XCTAssertEqual(menu.handle("\u{7f}"), .stay)
+        XCTAssertEqual(menu.rows[menu.selection].id, "wr")
+        XCTAssertEqual(menu.handle("\u{1b}[D"), .stay)
+        XCTAssertEqual(menu.rows[menu.selection].id, "w")
+        XCTAssertEqual(menu.handle("unknown"), .stay)
+        XCTAssertEqual(menu.handle(" "), .close)
+        XCTAssertEqual(menu.handle("\u{04}"), .close)
+        XCTAssertEqual(menu.handle("\u{1b}"), .close)
+    }
+
     func testNativeStatusHandshakeAndSelectionWireFormats() {
         let token = Data(repeating: 42, count: 32)
         let grid = TerminalGrid(columns: 100, rows: 40)
@@ -107,6 +149,9 @@ final class ErhuProtocolTests: XCTestCase {
         let attach = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeStatus, .inputMethod])
         XCTAssertEqual(attach.kind.rawValue, 27)
         XCTAssertEqual(attach.payload, Data([0, 0, 0, 3]) + legacy.payload)
+
+        let native = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeStatus, .nativeSPC])
+        XCTAssertEqual(native.payload, Data([0, 0, 0, 9]) + legacy.payload)
 
         let selection = ErhuFrame.selectTab(requestID: 42, epoch: 1, tabID: 3)
         XCTAssertEqual(selection.encoded, Data([

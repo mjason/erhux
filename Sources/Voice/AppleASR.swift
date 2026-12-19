@@ -3,6 +3,7 @@ import Speech
 
 struct AppleASR: SpeechRecognitionProvider {
     let locale: Locale
+    var hotwords: [String] = []
 
     enum Failure: LocalizedError {
         case unavailable, download, permission, failed
@@ -67,6 +68,11 @@ struct AppleASR: SpeechRecognitionProvider {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
               let converter = AVAudioConverter(from: Self.pcm, to: format) else { throw Failure.unavailable }
         let analyzer = SpeechAnalyzer(modules: [module])
+        if !hotwords.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = hotwords
+            try? await analyzer.setContext(context)
+        }
         let results = Task {
             var confirmed = ""
             for try await result in module.results {
@@ -131,6 +137,7 @@ struct AppleASR: SpeechRecognitionProvider {
             request.requiresOnDeviceRecognition = true
             request.shouldReportPartialResults = true
             request.addsPunctuation = true
+            request.contextualStrings = hotwords
             let (results, sink) = AsyncThrowingStream<String, Error>.makeStream()
             let task = recognizer.recognitionTask(with: request) { result, error in
                 if let result {

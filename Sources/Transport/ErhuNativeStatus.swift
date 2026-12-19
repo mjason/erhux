@@ -5,6 +5,8 @@ struct ErhuCapabilities: OptionSet, Sendable {
 
     static let nativeStatus = Self(rawValue: 1 << 0)
     static let inputMethod = Self(rawValue: 1 << 1)
+    static let nativeMetrics = Self(rawValue: 1 << 4)
+    static let nativeSPC = Self(rawValue: 1 << 3)
     static let sessionResume = Self(rawValue: 1 << 2)
 }
 
@@ -85,6 +87,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
     let activeTabID: UInt64?
     let metrics: String?
     var tabs: [Tab]
+    var spc: NativeSPC?
 
     var activeDirectory: String? {
         guard let activeTabID else { return nil }
@@ -146,7 +149,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
         let parts: Int
 
         private enum CodingKeys: String, CodingKey {
-            case epoch, revision, part, parts, session, barRow, activeTabId, metrics, tabs
+            case epoch, revision, part, parts, session, barRow, activeTabId, metrics, tabs, spcPane, spc
         }
 
         init(from decoder: Decoder) throws {
@@ -161,7 +164,10 @@ struct NativeStatusSnapshot: Equatable, Sendable {
             guard activeID == nil || activeID.flatMap(UInt64.init) != nil,
                   barRow.map({ (0..<1000).contains($0) }) ?? true else { throw ErhuError.invalidFrame }
             snapshot = NativeStatusSnapshot(version: version, session: try fields.decode(String.self, forKey: .session),
-                                            barRow: barRow, activeTabID: activeID.flatMap(UInt64.init), metrics: metrics, tabs: tabs)
+                                            barRow: barRow, activeTabID: activeID.flatMap(UInt64.init), metrics: metrics, tabs: tabs,
+                                            spc: NativeSPC(epoch: version.epoch, tab: activeID.flatMap(UInt64.init),
+                                                           pane: try? fields.decode(UInt32.self, forKey: .spcPane),
+                                                           paths: try? fields.decode([String].self, forKey: .spc)))
             index = try fields.decode(Int.self, forKey: .part)
             parts = try fields.decode(Int.self, forKey: .parts)
         }
@@ -192,6 +198,19 @@ struct NativeStatusResult: Decodable, Sendable {
 }
 
 extension ErhuFrame {
+    static func metricsSubscription(_ id: UInt32) -> Self {
+        var value = id.bigEndian
+        return Self(kind: .metricsSubscription, payload: withUnsafeBytes(of: &value) { Data($0) })
+    }
+
+    static func spcAction(requestID: UInt32, target: NativeSPC, path: String) -> Self {
+        var payload = selectTab(requestID: requestID, epoch: target.epoch, tabID: target.tab).payload
+        var pane = target.pane.bigEndian
+        withUnsafeBytes(of: &pane) { payload.append(contentsOf: $0) }
+        payload.append(contentsOf: path.utf8)
+        return Self(kind: .spcAction, payload: payload)
+    }
+
     static func selectTab(requestID: UInt32, epoch: UInt64, tabID: UInt64) -> Self {
         var request = requestID.bigEndian
         var session = epoch.bigEndian

@@ -33,9 +33,11 @@ struct VoiceRecordButton: View {
 
     // The terminal toolbar stays visible behind the draft, but only one mic is active.
     private var phase: VoiceInput.Phase { !supplement && voice.panelVisible ? .idle : voice.phase }
+    private var processing: Bool { phase == .finishing || phase == .refining }
     private var recording: Bool { phase == .recording }
     private var title: String {
         if recording { return String(localized: "Stop Recording") }
+        if phase == .refining { return String(localized: "Refining text…") }
         if phase == .finishing { return String(localized: "Finishing transcription…") }
         return voice.text.isEmpty ? String(localized: "Start Recording") : String(localized: "Add Voice")
     }
@@ -45,12 +47,12 @@ struct VoiceRecordButton: View {
             voice.toggleRecording(target: session.voiceTarget)
         } label: {
             HStack(spacing: 5) {
-                if phase == .finishing {
+                if processing {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: recording ? "mic.fill" : "mic")
                 }
-                if supplement && voice.phase != .finishing {
+                if supplement && !processing {
                     Text(title).font(.subheadline.weight(.medium))
                 }
             }
@@ -72,7 +74,7 @@ struct VoiceRecordButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(phase == .finishing)
+        .disabled(processing)
         .accessibilityLabel(title)
     }
 }
@@ -129,11 +131,13 @@ private struct VoiceRecordingStatus: View {
                 Text(voice.panelVisible ? String(localized: "Tap to stop") : String(localized: "Tap the mic again to stop"))
                     .layoutPriority(1)
                 #else
-                Text("Release to Edit")
+                if voice.editingByVoice { Text("Tap to stop") }
+                else { Text("Release to Edit") }
                 #endif
             } else {
                 ProgressView().controlSize(.small)
-                Text("Finishing transcription…")
+                if voice.phase == .refining { Text("Refining text…") }
+                else { Text("Finishing transcription…") }
             }
         }
         .font(.subheadline)
@@ -178,32 +182,40 @@ struct VoiceLayer: View {
                     .frame(width: 36, height: 36)
                     .background(WorkspaceTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Voice Input").font(.headline)
+                    if voice.editingByVoice { Text("Voice Edit").font(.headline) }
+                    else { Text("Voice Input").font(.headline) }
                     if voice.busy { VoiceRecordingStatus(voice: voice) }
                     else { Text(voice.text.isEmpty ? emptyHint : String(localized: "Ready to edit")).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
-                if !voice.busy {
-                    headerButton("minus", String(localized: "Minimize and Keep Draft"), action: voice.minimize)
-                }
-                headerButton("xmark", voice.busy ? String(localized: "Cancel This Recording") : String(localized: "Close")) {
-                    if voice.busy { voice.cancelHold() }
-                    else if voice.text.isEmpty { voice.discard() }
-                    else { confirmDiscard = true }
-                }
-                .confirmationDialog("Discard this voice draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                    Button("Discard Draft", role: .destructive, action: voice.discard)
-                    Button("Cancel", role: .cancel) {}
+                if voice.phase == .refining {
+                    Button("Use Original", action: voice.useOriginal).workspaceButtonStyle()
+                } else {
+                    if voice.original != nil && !voice.busy {
+                        headerButton("arrow.uturn.backward", String(localized: "Use Original"), action: voice.useOriginal)
+                    }
+                    if !voice.busy {
+                        headerButton("minus", String(localized: "Minimize and Keep Draft"), action: voice.minimize)
+                    }
+                    headerButton("xmark", voice.busy ? String(localized: "Cancel This Recording") : String(localized: "Close")) {
+                        if voice.busy { voice.cancelHold() }
+                        else if voice.text.isEmpty { voice.discard() }
+                        else { confirmDiscard = true }
+                    }
+                    .confirmationDialog("Discard this voice draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                        Button("Discard Draft", role: .destructive, action: voice.discard)
+                        Button("Cancel", role: .cancel) {}
+                    }
                 }
             }
             VStack(spacing: 0) {
                 Group {
                     if voice.busy {
-                        Text(verbatim: String(voice.text.suffix(230)))
+                        Text(verbatim: String(voice.liveText.suffix(230)))
                             .truncationMode(.head).padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     } else {
-                        VoiceEditor(voice: voice)
+                        VoiceEditor(voice: voice).id(voice.editorRevision)
                     }
                 }
                 .frame(minHeight: 52, idealHeight: 148, maxHeight: 180)
@@ -223,7 +235,12 @@ struct VoiceLayer: View {
             .background(WorkspaceTheme.terminal, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.09)))
             if let message = voice.message {
-                Text(message).font(.caption).foregroundStyle(.orange)
+                HStack {
+                    Text(message).font(.caption).foregroundStyle(.orange)
+                    if voice.retryText != nil && voice.canRetry && !voice.busy {
+                        Button("Retry Cleanup", action: voice.retryCleanup).workspaceButtonStyle()
+                    }
+                }
             } else if voice.insertion != voice.text {
                 Text("Insert replaces line breaks and tabs with spaces and removes control characters. Copy keeps the original text.").font(.caption)
             }
@@ -256,16 +273,31 @@ struct VoiceLayer: View {
         .padding(16)
         .frame(maxWidth: 536)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
+        .onAppear { voice.refreshKey() }
         .shadow(color: .black.opacity(0.32), radius: 26, y: 12)
     }
 
     @ViewBuilder private var recordingControl: some View {
-        #if os(iOS)
-        if let session { VoiceRecordButton(voice: voice, session: session, supplement: true) }
-        #else
-        Text(voice.text.isEmpty ? String(localized: "Hold \(VoiceShortcut.current.label) to talk") : String(localized: "Hold \(VoiceShortcut.current.label) to add more"))
-            .font(.caption).foregroundStyle(.secondary)
-        #endif
+        if voice.editingByVoice {
+            Button("Stop Recording", systemImage: "stop.fill", action: voice.release)
+                .foregroundStyle(.red).workspaceButtonStyle()
+                .disabled(voice.phase != .recording)
+        } else {
+            if voice.canEditByVoice && !voice.busy {
+                Button(action: voice.toggleVoiceEdit) {
+                    Label("Voice Edit", systemImage: "pencil.and.outline")
+                        .frame(minHeight: actionLabelHeight)
+                }
+                .workspaceButtonStyle()
+                .help("Speak to edit selected text, or the whole draft if nothing is selected.")
+            }
+            #if os(iOS)
+            if let session { VoiceRecordButton(voice: voice, session: session, supplement: true) }
+            #else
+            Text(voice.text.isEmpty ? String(localized: "Hold \(VoiceShortcut.current.label) to talk") : String(localized: "Hold \(VoiceShortcut.current.label) to add more"))
+                .font(.caption).foregroundStyle(.secondary)
+            #endif
+        }
     }
 
     private var actionLabelHeight: CGFloat? {
@@ -278,8 +310,7 @@ struct VoiceLayer: View {
 
     private var copyButton: some View {
         Button {
-            TerminalSession.copyText(voice.text)
-            voice.message = String(localized: "Copied")
+            voice.copyDraft()
         } label: {
             Label("Copy", systemImage: "doc.on.doc")
                 .frame(minHeight: actionLabelHeight)

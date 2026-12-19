@@ -41,11 +41,11 @@ final class MetalTerminalView: TerminalView {
             openFile?((line as NSString).substring(with:hit.range))
         }
     }
+    var onSPCKey: ((String) -> Bool)?
     private var attemptedMetal = false
 
     #if os(macOS)
     var onPasteAttachment: ((NSPasteboard) -> Bool)?
-    var onOpenSPC: (() -> Bool)?
     var onTabShortcut: ((TerminalTabShortcut) -> Bool)?
     private var terminalShortcutMonitor: Any?
     private lazy var spcInputSource = SPCInputSource(terminal: self)
@@ -169,7 +169,19 @@ final class MetalTerminalView: TerminalView {
             terminalShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window, event.window === window,
                       window.isKeyWindow, window.firstResponder === self, window.attachedSheet == nil else { return event }
-                if Self.isSPCShortcut(event), onOpenSPC?() == true { return nil }
+                if Self.isSPCShortcut(event) {
+                    if event.isARepeat || onSPCKey?("\u{04}") == true { return nil }
+                } else if !event.modifierFlags.contains(.command) {
+                    let key: String
+                    switch event.keyCode {
+                    case 123: key = "\u{1b}[D"
+                    case 124: key = "\u{1b}[C"
+                    case 125: key = "\u{1b}[B"
+                    case 126: key = "\u{1b}[A"
+                    default: key = event.characters ?? ""
+                    }
+                    if onSPCKey?(key) == true { return nil }
+                }
                 guard let shortcut = TerminalTabShortcut(event: event), onTabShortcut?(shortcut) == true else {
                     return event
                 }
@@ -202,12 +214,35 @@ final class MetalTerminalView: TerminalView {
         }
     }
 
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let remaining = presses.filter { press in
+            guard let key = press.key, !key.modifierFlags.contains(.command) else { return true }
+            let input: String
+            switch key.keyCode {
+            case .keyboardD where key.modifierFlags.intersection([.control, .alternate, .shift]) == .control:
+                input = "\u{04}"
+            case .keyboardEscape: input = "\u{1b}"
+            case .keyboardDeleteOrBackspace: input = "\u{7f}"
+            case .keyboardReturnOrEnter: input = "\r"
+            case .keyboardLeftArrow: input = "\u{1b}[D"
+            case .keyboardRightArrow: input = "\u{1b}[C"
+            case .keyboardDownArrow: input = "\u{1b}[B"
+            case .keyboardUpArrow: input = "\u{1b}[A"
+            default: input = key.characters
+            }
+            return onSPCKey?(input) != true
+        }
+        if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
+    }
+
     override func insertText(_ text: String) {
+        if onSPCKey?(text) == true { return }
         onEndSelection?()
         super.insertText(text)
     }
 
     override func deleteBackward() {
+        if onSPCKey?("\u{7f}") == true { return }
         onEndSelection?()
         super.deleteBackward()
     }
