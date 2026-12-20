@@ -95,6 +95,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private(set) var clientName = ""
     private(set) var profile: ServerProfile?
     private(set) var nativeStatus: NativeStatusSnapshot?
+    private(set) var usesExternalStatus = false
     private(set) var supportsMonitor = false
     private(set) var monitor: HostMonitor?
     private var monitorID: UInt32 = 0
@@ -102,7 +103,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     var spcFailed = false
     private(set) var selectingTabID: UInt64?
     var tabSelectionError: String?
-    private var showingScrollback = false
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
     @ObservationIgnored private var connection: ErhuConnection?
     @ObservationIgnored private var pendingPathCopy: CodexPathCopy?
@@ -174,7 +174,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         } else if state == .attached {
             endSelection()
             // Refresh the existing transport without sending keystrokes.
-            connection?.resize(grid)
+            connection?.resize(grid, refresh: true)
             terminal.requestRedraw()
         } else if recovering && connection == nil {
             scheduleRecovery()
@@ -291,7 +291,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         self.profile = profile
         state = .connecting
         resetNativeStatus()
-        showingScrollback = false
         let screen = terminal.terminalDimensions
         grid = TerminalGrid(columns: screen.cols, rows: screen.rows)
         let connection = ErhuConnection(profile: profile, token: token,
@@ -316,17 +315,18 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     func selectTab(_ tabID: UInt64, epoch: UInt64) {
         closeSPC()
-        guard state == .attached, !closing, !showingScrollback else { return }
+        guard state == .attached, !closing else { return }
+        // Release selection and restore scrolling even between session snapshots.
+        if nativeStatus?.activeTabID != tabID { cancelAttachmentPaste() }
+        guard nativeStatus?.version.epoch == epoch else { return }
         #if os(macOS)
         terminal.window?.makeFirstResponder(terminal)
         #endif
-        if nativeStatus?.activeTabID != tabID { cancelAttachmentPaste() }
         connection?.selectTab(tabID, epoch: epoch)
     }
 
     var keyboardTabStatus: NativeStatusSnapshot? {
-        guard state == .attached, !closing, !showingScrollback,
-              let nativeStatus, nativeStatus.barRow != nil else { return nil }
+        guard state == .attached, !closing, nativeStatus?.hasTabs == true else { return nil }
         return nativeStatus
     }
 
@@ -340,19 +340,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         return true
     }
     #endif
-
-    func nativeStatusRow(in viewport: CGSize) -> CGRect? {
-        guard state == .attached, !showingScrollback, let row = nativeStatus?.barRow,
-              row < Int(grid.rows) else { return nil }
-        let dimensions = terminal.terminalDimensions
-        guard dimensions.rows > row else { return nil }
-        let terminalSize = terminal.getOptimalFrameSize().size
-        let rowHeight = terminalSize.height / CGFloat(dimensions.rows)
-        let bottom = CGFloat(row + 1) * rowHeight
-        guard rowHeight > 0, bottom <= viewport.height + 0.5 else { return nil }
-        return CGRect(x: 0, y: CGFloat(row) * rowHeight,
-                      width: min(viewport.width, terminalSize.width), height: rowHeight)
-    }
 
     func disconnect() {
         closeMonitor()
@@ -384,7 +371,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         switch event {
         case .metrics(let id, let sample):
             monitor?.receive(sample, subscription: id)
-        case .attached(let name, let resumeID, let nativeMetrics):
+        case .attached(let name, let resumeID, let capabilities):
             if state != .disconnecting {
                 #if os(iOS)
                 // Leave the existing terminal visible until admission succeeds.
@@ -394,7 +381,8 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
                 recovering = false
                 resume.reset()
                 #endif
-                supportsMonitor = nativeMetrics
+                usesExternalStatus = capabilities.usesExternalStatus
+                supportsMonitor = usesExternalStatus && capabilities.contains(.nativeMetrics)
                 clientName = name
                 state = .attached
                 // The terminal can complete its first layout during the handshake.
@@ -408,8 +396,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             #if os(macOS)
             if state == .attached, !closing { terminal.handleSPCInputSource(event) }
             #endif
-        case .nativeStatus(let snapshot):
+        case .nativeStatus(let incoming):
             guard state == .attached, !closing else { return }
+            let snapshot = incoming?.hasTabs == true ? incoming : nil
             if snapshot?.version.epoch != nativeStatus?.version.epoch ||
                 snapshot?.activeTabID != nativeStatus?.activeTabID {
                 cancelAttachmentPaste()
@@ -520,6 +509,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     private func resetNativeStatus() {
         closeMonitor()
+        usesExternalStatus = false
         supportsMonitor = false
         closeSPC()
         spcFailed = false
@@ -755,8 +745,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {
-        // SwiftTerm reports zero when there is no scrollback or the alternate buffer is visible.
-        showingScrollback = source.canScroll && position < 1
         #if os(macOS)
         terminal.refreshPreeditPosition()
         #endif

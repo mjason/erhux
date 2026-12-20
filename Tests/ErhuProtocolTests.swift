@@ -101,7 +101,7 @@ final class ErhuProtocolTests: XCTestCase {
     }
 
     func testSPCWireTargetAndOptionalDefinition() throws {
-        let json = #"{"epoch":"8","revision":"1","session":"main","activeTabId":"9","barRow":23,"part":0,"parts":1,"tabs":[{"id":"9","title":"Tab"}],"spcPane":10,"spc":["n","w","wm","wmh"]}"#
+        let json = #"{"epoch":"8","revision":"1","session":"main","activeTabId":"9","barRow":null,"part":0,"parts":1,"tabs":[{"id":"9","title":"Tab"}],"spcPane":10,"spc":["n","w","wm","wmh"]}"#
         var assembler = NativeStatusSnapshot.Assembler()
         let snapshot = try XCTUnwrap(assembler.append(Data(json.utf8)))
         let target = try XCTUnwrap(snapshot.spc)
@@ -142,16 +142,28 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(menu.handle("\u{1b}"), .close)
     }
 
+    func testExternalStatusRequiresBothAcknowledgedBits() throws {
+        for (mask, expected) in [(0x00, false), (0x20, false), (0x01, false), (0x21, true), (0x3B, true)] {
+            let ready = ErhuFrame(kind: .readyWithCapabilities, payload: Data([0, 0, 0, UInt8(mask), 65]))
+            XCTAssertEqual(try ready.readyFields().enabled.usesExternalStatus, expected)
+        }
+    }
+
     func testNativeStatusHandshakeAndSelectionWireFormats() {
         let token = Data(repeating: 42, count: 32)
         let grid = TerminalGrid(columns: 100, rows: 40)
         let legacy = ErhuFrame.attach(token: token, size: grid, name: "main")
-        let attach = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeStatus, .inputMethod])
+        let attach = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeUI, .inputMethod])
         XCTAssertEqual(attach.kind.rawValue, 27)
-        XCTAssertEqual(attach.payload, Data([0, 0, 0, 3]) + legacy.payload)
+        XCTAssertEqual(attach.payload, Data([0, 0, 0, 0x3B]) + legacy.payload)
 
-        let native = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeStatus, .nativeSPC])
-        XCTAssertEqual(native.payload, Data([0, 0, 0, 9]) + legacy.payload)
+        let id = Data(0..<16)
+        let resume = ErhuFrame.attach(token: token, size: grid, name: "main",
+                                      capabilities: [.nativeUI, .sessionResume], resumeID: id)
+        XCTAssertEqual(resume.kind, .resume)
+        XCTAssertEqual(resume.payload, Data([0, 0, 0, 0x3D]) + id + legacy.payload)
+        XCTAssertEqual(grid.encoded, Data([0, 100, 0, 40]))
+        XCTAssertEqual(ErhuFrame.takeover(id: 42, grid: grid).payload, Data([0, 0, 0, 42]) + grid.encoded)
 
         let selection = ErhuFrame.selectTab(requestID: 42, epoch: 1, tabID: 3)
         XCTAssertEqual(selection.encoded, Data([
@@ -163,9 +175,9 @@ final class ErhuProtocolTests: XCTestCase {
 
     func testNativeStatusPublishesCompleteSnapshotsAndResetsRevisionAtNewEpoch() throws {
         var assembler = NativeStatusSnapshot.Assembler()
-        let first = Data(#"{"epoch":"1","revision":"10","part":0,"parts":2,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"3","title":"终端"}]}"#.utf8)
-        let second = Data(#"{"epoch":"1","revision":"10","part":1,"parts":2,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"8","title":"日志"}]}"#.utf8)
-        let older = Data(#"{"epoch":"1","revision":"9","part":0,"parts":1,"session":"main","barRow":24,"activeTabId":null,"tabs":[]}"#.utf8)
+        let first = Data(#"{"epoch":"1","revision":"10","part":0,"parts":2,"session":"main","barRow":null,"activeTabId":"8","tabs":[{"id":"3","title":"终端"}]}"#.utf8)
+        let second = Data(#"{"epoch":"1","revision":"10","part":1,"parts":2,"session":"main","barRow":null,"activeTabId":"8","tabs":[{"id":"8","title":"日志"}]}"#.utf8)
+        let older = Data(#"{"epoch":"1","revision":"9","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":null,"tabs":[]}"#.utf8)
         let switching = Data(#"{"epoch":"2","revision":"1","part":0,"parts":1,"session":"","barRow":null,"activeTabId":null,"tabs":[]}"#.utf8)
 
         XCTAssertNil(try assembler.append(first))
@@ -173,25 +185,25 @@ final class ErhuProtocolTests: XCTestCase {
         let snapshot = try XCTUnwrap(assembler.append(second))
         XCTAssertEqual(snapshot.tabs.map(\.id), [3, 8])
         XCTAssertEqual(snapshot.activeTabID, 8)
-        XCTAssertEqual(snapshot.barRow, 23)
+        XCTAssertTrue(snapshot.hasTabs)
         XCTAssertNil(try assembler.append(older))
 
         let transition = try XCTUnwrap(assembler.append(switching))
         XCTAssertEqual(transition.version.epoch, 2)
-        XCTAssertNil(transition.barRow)
+        XCTAssertFalse(transition.hasTabs)
         XCTAssertTrue(transition.tabs.isEmpty)
         XCTAssertNil(try assembler.append(second))
     }
 
     func testNativeStatusRejectsMissingFirstPart() {
         var assembler = NativeStatusSnapshot.Assembler()
-        let second = Data(#"{"epoch":"1","revision":"1","part":1,"parts":2,"session":"main","barRow":23,"activeTabId":null,"tabs":[]}"#.utf8)
+        let second = Data(#"{"epoch":"1","revision":"1","part":1,"parts":2,"session":"main","barRow":null,"activeTabId":null,"tabs":[]}"#.utf8)
         XCTAssertThrowsError(try assembler.append(second))
     }
 
     func testNativeStatusReadsHostMetricsAndProgramActivity() throws {
         var assembler = NativeStatusSnapshot.Assembler()
-        let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","metrics":"CPU 17% · RAM 4/16G · GPU 9%","tabs":[{"id":"1","title":"Agent","activity":{"state":"working","app":"Co\u202Edex","progress":45}},{"id":"2","title":"Shell"},{"id":"3","title":"Future","activity":{"state":"queued","progress":101}}]}"#.utf8)
+        let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"1","metrics":"CPU 17% · RAM 4/16G · GPU 9%","tabs":[{"id":"1","title":"Agent","activity":{"state":"working","app":"Co\u202Edex","progress":45}},{"id":"2","title":"Shell"},{"id":"3","title":"Future","activity":{"state":"queued","progress":101}}]}"#.utf8)
         let snapshot = try XCTUnwrap(assembler.append(payload))
         let tabs = snapshot.tabs
 
@@ -207,14 +219,14 @@ final class ErhuProtocolTests: XCTestCase {
 
     func testNativeStatusUpdatesProcessNamesWithoutRenamingTabs() throws {
         var assembler = NativeStatusSnapshot.Assembler()
-        let launched = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"codex"},{"id":"2","title":"编辑","processName":"nvim"},{"id":"3","title":""}]}"#.utf8)
+        let launched = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"codex"},{"id":"2","title":"编辑","processName":"nvim"},{"id":"3","title":""}]}"#.utf8)
         let running = try XCTUnwrap(assembler.append(launched))
         XCTAssertEqual(running.tabs.map(\.title), ["Tab #8", "编辑", ""])
         XCTAssertEqual(running.tabs.enumerated().map { $0.element.displayTitle(at: $0.offset) }, ["codex", "编辑", "Tab #3"])
         XCTAssertEqual(running.tabs[1].processName, "nvim")
         XCTAssertEqual(TerminalProcessIcon(processName: running.tabs[0].processName), .symbol("sparkles"))
 
-        let exited = Data(#"{"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"zsh"},{"id":"2","title":"编辑","processName":null}]}"#.utf8)
+        let exited = Data(#"{"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"zsh"},{"id":"2","title":"编辑","processName":null}]}"#.utf8)
         let idle = try XCTUnwrap(assembler.append(exited))
         XCTAssertEqual(idle.tabs.map(\.id), [1, 2])
         XCTAssertEqual(idle.tabs[0].displayTitle(at: 0), "Tab #8")
@@ -225,7 +237,7 @@ final class ErhuProtocolTests: XCTestCase {
 
     func testTabDirectoriesDisambiguateProjectsAndPreserveNamedTabs() throws {
         let payload = Data(#"""
-        {"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"1","tabs":[
+        {"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"1","tabs":[
           {"id":"1","title":"Tab #1","processName":"agy","cwd":"/home/mj/a/api"},
           {"id":"2","title":"","processName":"agy","cwd":"/home/mj/b/api"},
           {"id":"3","title":"自定义","cwd":"/home/mj/erhu"},
@@ -242,13 +254,13 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(snapshot.activeDirectory, "/home/mj/a/api")
 
         let switched = Data(#"""
-        {"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"3","tabs":[
+        {"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"3","tabs":[
           {"id":"1","title":"Tab #1","cwd":"/home/mj/a/api"},
           {"id":"3","title":"自定义","cwd":"/home/mj/项目 A "}
         ]}
         """#.utf8)
         XCTAssertEqual(try assembler.append(switched)?.activeDirectory, "/home/mj/项目 A ")
-        let legacy = Data(#"{"epoch":"2","revision":"1","part":0,"parts":1,"session":"other","barRow":23,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #1"}]}"#.utf8)
+        let legacy = Data(#"{"epoch":"2","revision":"1","part":0,"parts":1,"session":"other","barRow":null,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #1"}]}"#.utf8)
         let other = try XCTUnwrap(assembler.append(legacy))
         XCTAssertNil(other.activeDirectory)
     }
@@ -286,7 +298,7 @@ final class ErhuProtocolTests: XCTestCase {
     }
 
     func testTabShortcutsUseDisplayOrderAndWrapRelativeToTheActiveTab() throws {
-        let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":23,"activeTabId":"8","tabs":[{"id":"8","title":"First"},{"id":"3","title":"Second"},{"id":"20","title":"Last"}]}"#.utf8)
+        let payload = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"8","tabs":[{"id":"8","title":"First"},{"id":"3","title":"Second"},{"id":"20","title":"Last"}]}"#.utf8)
         var assembler = NativeStatusSnapshot.Assembler()
         let snapshot = try XCTUnwrap(assembler.append(payload))
 

@@ -10,7 +10,7 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     enum Event {
-        case attached(client: String, resumeID: Data?, nativeMetrics: Bool)
+        case attached(client: String, resumeID: Data?, capabilities: ErhuCapabilities)
         case metrics(UInt32, HostMetrics?)
         case output(Data, consumed: @Sendable () -> Void)
         case inputMethod(InputMethodEvent)
@@ -58,9 +58,11 @@ final class ErhuConnection: @unchecked Sendable {
     private var requestsResume = false
     private let resumeID: Data?
     private var usesCapabilities: Bool { requestsNativeStatus || requestsResume }
-    private var nativeStatusEnabled = false
-    private var nativeSPCEnabled = false
-    private var nativeMetricsEnabled = false
+    private var enabledCapabilities: ErhuCapabilities = []
+    private var nativeStatusEnabled: Bool { enabledCapabilities.usesExternalStatus }
+    private var nativeSPCEnabled: Bool { nativeStatusEnabled && enabledCapabilities.contains(.nativeSPC) }
+    private var nativeMetricsEnabled: Bool { nativeStatusEnabled && enabledCapabilities.contains(.nativeMetrics) }
+    private var lastSentGrid: TerminalGrid?
     private var pendingSPC: Set<UInt32> = []
     private var statusChannelClosed = false
     private var statusWriter: AsyncStream<ErhuFrame>.Continuation?
@@ -108,7 +110,7 @@ final class ErhuConnection: @unchecked Sendable {
             return .attach(token: token, size: grid, name: name, inputMethod: negotiatesInputMethod)
         }
         var capabilities: ErhuCapabilities = []
-        if requestsNativeStatus { capabilities.formUnion([.nativeStatus, .nativeSPC, .nativeMetrics]) }
+        if requestsNativeStatus { capabilities.formUnion(.nativeUI) }
         if requestsResume || resumeID != nil { capabilities.insert(.sessionResume) }
         if negotiatesInputMethod { capabilities.insert(.inputMethod) }
         return .attach(token: token, size: grid, name: name, capabilities: capabilities, resumeID: resumeID)
@@ -129,9 +131,10 @@ final class ErhuConnection: @unchecked Sendable {
         try await upload.upload(to: profile, token: token)
     }
 
-    func resize(_ grid: TerminalGrid) {
+    func resize(_ grid: TerminalGrid, refresh: Bool = false) {
         queue.async { [self] in
-            guard attached, !detaching, !ended else { return }
+            guard attached, !detaching, !ended, refresh || grid != lastSentGrid else { return }
+            lastSentGrid = grid
             send(ErhuFrame(kind: .resize, payload: grid.encoded))
         }
     }
@@ -162,7 +165,7 @@ final class ErhuConnection: @unchecked Sendable {
         queue.async { [self] in
             guard attached, !detaching, !ended, nativeStatusEnabled, !statusChannelClosed, pendingTabRequest == nil,
                   let statusWriter, let statusSnapshot, statusSnapshot.version.epoch == epoch,
-                  statusSnapshot.barRow != nil, statusSnapshot.activeTabID != id,
+                  statusSnapshot.hasTabs, statusSnapshot.activeTabID != id,
                   statusSnapshot.tabs.contains(where: { $0.id == id }) else { return }
             nextStatusRequestID &+= 1
             statusWriter.yield(.selectTab(requestID: nextStatusRequestID, epoch: epoch, tabID: id))
@@ -534,8 +537,7 @@ final class ErhuConnection: @unchecked Sendable {
         statusWriter?.finish()
         statusWriter = nil
         statusSnapshot = nil
-        nativeSPCEnabled = false
-        nativeMetricsEnabled = false
+        enabledCapabilities.subtract(.nativeUI)
         pendingSPC.removeAll()
         pendingTabRequest = nil
         statusChannelClosed = false
@@ -622,9 +624,7 @@ final class ErhuConnection: @unchecked Sendable {
             let (enabled, returnedID, name) = try frame.readyFields()
             guard resumeID == nil || resumeID == returnedID else { throw ErhuError.resumeExpired }
             negotiatesInputMethod = negotiatesInputMethod && enabled.contains(.inputMethod)
-            nativeStatusEnabled = enabled.contains(.nativeStatus)
-            nativeMetricsEnabled = nativeStatusEnabled && enabled.contains(.nativeMetrics)
-            nativeSPCEnabled = nativeStatusEnabled && enabled.contains(.nativeSPC)
+            enabledCapabilities = enabled
             if !nativeSPCEnabled { statusSnapshot?.spc = nil }
             if !nativeStatusEnabled { clearStatusChannel() }
             try finishAttach(name: name, resumeID: returnedID)
@@ -650,7 +650,8 @@ final class ErhuConnection: @unchecked Sendable {
         deadline?.cancel()
         if nativeStatusEnabled && statusChannelClosed { throw ErhuError.nativeStatusLost }
         attached = true
-        report(.attached(client: String(decoding: name, as: UTF8.self), resumeID: resumeID, nativeMetrics: nativeMetricsEnabled))
+        if case .terminal(_, let grid) = request { lastSentGrid = grid }
+        report(.attached(client: String(decoding: name, as: UTF8.self), resumeID: resumeID, capabilities: enabledCapabilities))
         guard nativeStatusEnabled else { return }
         if let statusSnapshot { report(.nativeStatus(statusSnapshot)) }
         else { scheduleTimeout(seconds: 8, error: .nativeStatusLost) }

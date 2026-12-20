@@ -167,7 +167,7 @@ struct WorkspaceView: View {
                     }
                 if session.state == .attached { terminalKeys }
                 #endif
-                if session.nativeStatus == nil { status }
+                if session.state != .attached { status }
             }
             #if os(macOS)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -399,46 +399,44 @@ struct WorkspaceView: View {
 
     private var terminalPane: some View {
         ZStack {
-            TerminalSurface(terminal: session.terminal)
-                .id(session.id)
-                .overlay(alignment: .topLeading) {
-                    if let snapshot = session.nativeStatus, snapshot.barRow != nil {
-                        GeometryReader { geometry in
-                            if let row = session.nativeStatusRow(in: geometry.size) {
+            VStack(spacing: 0) {
+                TerminalSurface(terminal: session.terminal)
+                    .id(session.id)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                if session.usesExternalStatus {
+                    // Reserve the same space before the first snapshot and across session changes.
+                    Color.clear
+                        #if os(iOS)
+                        .frame(height: 44)
+                        #else
+                        .frame(height: 28)
+                        #endif
+                        .overlay {
+                            if let snapshot = session.nativeStatus {
                                 NativeTerminalStatusBar(snapshot: snapshot, session: session, voice: voice)
-                                    #if os(iOS)
-                                    .frame(width: geometry.size.width, height: 44)
-                                    #else
-                                    .frame(width: row.width, height: row.height)
-                                    #endif
-                                    .offset(y: row.minY)
                             }
                         }
-                    }
                 }
-                #if os(iOS)
-                // The server already reserves one terminal row. Extend it for touch controls.
-                .padding(.bottom, session.nativeStatus?.barRow == nil ? 0 : 24)
-                #endif
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-                .opacity(session.state == .idle ? 0 : 1)
-                .allowsHitTesting(session.state == .attached)
-                .accessibilityHidden(session.state == .idle)
-                // macOS snaps the terminal to whole rows. Floating panels must not
-                // expand the stack and recenter the terminal in the leftover space.
-                .overlay {
-                    if let menu = session.spcMenu {
-                        NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
-                            guard session.spcMenu?.page == item.parent else { return }
-                            session.handleSPCKey(item.key)
-                        }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
-                            .transition(.opacity)
-                    } else if #available(macOS 15, iOS 18, *), let monitor = session.monitor {
-                        HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
-                            .transition(.opacity)
-                    }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .opacity(session.state == .idle ? 0 : 1)
+            .allowsHitTesting(session.state == .attached)
+            .accessibilityHidden(session.state == .idle)
+            // macOS snaps the terminal to whole rows. Floating panels must not
+            // expand the stack and recenter the terminal in the leftover space.
+            .overlay {
+                if let menu = session.spcMenu {
+                    NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
+                        guard session.spcMenu?.page == item.parent else { return }
+                        session.handleSPCKey(item.key)
+                    }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
+                        .transition(.opacity)
+                } else if #available(macOS 15, iOS 18, *), let monitor = session.monitor {
+                    HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
+                        .transition(.opacity)
                 }
+            }
             if session.state.canConnect {
                 connectCard
             } else if session.state == .connecting {

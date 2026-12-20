@@ -5,9 +5,14 @@ struct ErhuCapabilities: OptionSet, Sendable {
 
     static let nativeStatus = Self(rawValue: 1 << 0)
     static let inputMethod = Self(rawValue: 1 << 1)
-    static let nativeMetrics = Self(rawValue: 1 << 4)
-    static let nativeSPC = Self(rawValue: 1 << 3)
     static let sessionResume = Self(rawValue: 1 << 2)
+    static let nativeSPC = Self(rawValue: 1 << 3)
+    static let nativeMetrics = Self(rawValue: 1 << 4)
+    static let externalStatus = Self(rawValue: 1 << 5)
+
+    static let nativeUI: Self = [.nativeStatus, .nativeSPC, .nativeMetrics, .externalStatus]
+
+    var usesExternalStatus: Bool { contains([.nativeStatus, .externalStatus]) }
 }
 
 struct NativeStatusSnapshot: Equatable, Sendable {
@@ -83,11 +88,13 @@ struct NativeStatusSnapshot: Equatable, Sendable {
 
     let version: Version
     let session: String
-    let barRow: Int?
     let activeTabID: UInt64?
     let metrics: String?
     var tabs: [Tab]
     var spc: NativeSPC?
+
+    // Session switches publish an empty snapshot before the new tabs arrive.
+    var hasTabs: Bool { !session.isEmpty && !tabs.isEmpty }
 
     var activeDirectory: String? {
         guard let activeTabID else { return nil }
@@ -126,7 +133,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
             } else {
                 guard var current = assembly, current.nextPart == part.index, current.parts == part.parts,
                       current.snapshot.version == snapshot.version, current.snapshot.session == snapshot.session,
-                      current.snapshot.barRow == snapshot.barRow, current.snapshot.activeTabID == snapshot.activeTabID,
+                      current.snapshot.activeTabID == snapshot.activeTabID,
                       current.snapshot.metrics == snapshot.metrics else {
                     throw ErhuError.invalidFrame
                 }
@@ -149,7 +156,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
         let parts: Int
 
         private enum CodingKeys: String, CodingKey {
-            case epoch, revision, part, parts, session, barRow, activeTabId, metrics, tabs, spcPane, spc
+            case epoch, revision, part, parts, session, activeTabId, metrics, tabs, spcPane, spc
         }
 
         init(from decoder: Decoder) throws {
@@ -157,14 +164,12 @@ struct NativeStatusSnapshot: Equatable, Sendable {
             let version = Version(epoch: try fields.protocolID(forKey: .epoch),
                                   revision: try fields.protocolID(forKey: .revision))
             let activeID = try fields.decodeIfPresent(String.self, forKey: .activeTabId)
-            let barRow = try fields.decodeIfPresent(Int.self, forKey: .barRow)
             let metrics = try fields.decodeIfPresent(String.self, forKey: .metrics)
                 .flatMap { NativeStatusSnapshot.displayText($0, limit: 128) }
             let tabs = try fields.decode([Tab].self, forKey: .tabs)
-            guard activeID == nil || activeID.flatMap(UInt64.init) != nil,
-                  barRow.map({ (0..<1000).contains($0) }) ?? true else { throw ErhuError.invalidFrame }
+            guard activeID == nil || activeID.flatMap(UInt64.init) != nil else { throw ErhuError.invalidFrame }
             snapshot = NativeStatusSnapshot(version: version, session: try fields.decode(String.self, forKey: .session),
-                                            barRow: barRow, activeTabID: activeID.flatMap(UInt64.init), metrics: metrics, tabs: tabs,
+                                            activeTabID: activeID.flatMap(UInt64.init), metrics: metrics, tabs: tabs,
                                             spc: NativeSPC(epoch: version.epoch, tab: activeID.flatMap(UInt64.init),
                                                            pane: try? fields.decode(UInt32.self, forKey: .spcPane),
                                                            paths: try? fields.decode([String].self, forKey: .spc)))
