@@ -425,17 +425,20 @@ struct WorkspaceView: View {
                 .opacity(session.state == .idle ? 0 : 1)
                 .allowsHitTesting(session.state == .attached)
                 .accessibilityHidden(session.state == .idle)
-            if #available(macOS 15, iOS 18, *), let monitor = session.monitor, session.spcMenu == nil {
-                HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
-                    .transition(.opacity)
-            }
-            if let menu = session.spcMenu {
-                NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
-                    guard session.spcMenu?.page == item.parent else { return }
-                    session.handleSPCKey(item.key)
-                }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
-                    .transition(.opacity)
-            }
+                // macOS snaps the terminal to whole rows. Floating panels must not
+                // expand the stack and recenter the terminal in the leftover space.
+                .overlay {
+                    if let menu = session.spcMenu {
+                        NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
+                            guard session.spcMenu?.page == item.parent else { return }
+                            session.handleSPCKey(item.key)
+                        }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
+                            .transition(.opacity)
+                    } else if #available(macOS 15, iOS 18, *), let monitor = session.monitor {
+                        HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
+                            .transition(.opacity)
+                    }
+                }
             if session.state.canConnect {
                 connectCard
             } else if session.state == .connecting {
