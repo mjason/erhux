@@ -11,6 +11,10 @@ on:
         description: Increasing build number (for example 2)
         type: string
         required: true
+      intel_runner:
+        description: Use an Intel runner if Apple Silicon capacity is limited (still builds both architectures)
+        type: boolean
+        default: false
       mode:
         description: Verify build, test signing, or publish
         type: choice
@@ -27,7 +31,7 @@ concurrency:
 jobs:
   verify:
     if: github.ref == 'refs/heads/main' && inputs.mode == 'verify'
-    runs-on: macos-26
+    runs-on: ${{ inputs.intel_runner && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -41,7 +45,7 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main' && inputs.mode != 'verify'
-    runs-on: macos-26
+    runs-on: ${{ inputs.intel_runner && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 35
     environment: macos-release
     permissions:
