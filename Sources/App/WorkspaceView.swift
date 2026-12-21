@@ -416,6 +416,9 @@ struct WorkspaceView: View {
                                 NativeTerminalStatusBar(snapshot: snapshot, session: session, voice: voice)
                             }
                         }
+                        #if os(macOS)
+                        .padding(.bottom, 8)
+                        #endif
                 }
             }
             .padding(.horizontal, 10)
