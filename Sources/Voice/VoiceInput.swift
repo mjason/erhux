@@ -19,7 +19,7 @@ final class VoiceInput {
     private(set) var target: VoiceTarget?
     private(set) var started = Date()
     var text = "" {
-        didSet { if text != oldValue { original = nil; retryText = nil } }
+        didSet { if text != oldValue { original = nil; retryText = nil; refined = false } }
     }
     private(set) var original: String?
     private(set) var editorRevision = 0
@@ -33,7 +33,27 @@ final class VoiceInput {
     private(set) var hasKey = false
     @ObservationIgnored var projectWords: [String] = []
     @ObservationIgnored private var vocabulary = VoiceVocabulary()
-    @ObservationIgnored private var learningBase: String?
+    @ObservationIgnored var context: VoiceContext?
+    @ObservationIgnored private var draftContext: VoiceContext?
+    @ObservationIgnored private var draftWords = [String]()
+    @ObservationIgnored private var learningBase: VoiceSample?
+    @ObservationIgnored private var earlierEdits: [(sample: VoiceSample, draft: String)] = []
+    @ObservationIgnored private var transform: VoiceTransform?
+    @ObservationIgnored private var expandedSnippet = false
+    private(set) var refined = false
+
+    // Only independent dictation segments may overlap. Edits depend on the complete draft.
+    private struct Segment {
+        let raw: String
+        let fallback: String
+        let result: Task<String, Error>
+    }
+    @ObservationIgnored private var segments = [Segment]()
+    @ObservationIgnored private var batchPrefix = ""
+
+    var canAppend: Bool {
+        phase == .refining && !editingByVoice && !retrying && !expandedSnippet && (1..<4).contains(segments.count)
+    }
     @ObservationIgnored private var releasedAt: TimeInterval?
     @ObservationIgnored private var startupMS = 0
     @ObservationIgnored private var finalMS = 0
@@ -56,9 +76,12 @@ final class VoiceInput {
     }
 
     func confirmEdits() {
-        guard let learningBase else { return }
-        library.learn(from: learningBase, to: text)
-        self.learningBase = nil
+        if let learningBase { library.confirm(learningBase, final: text) }
+        for edit in earlierEdits where text.hasPrefix(edit.draft) {
+            library.confirm(edit.sample, final: edit.draft)
+        }
+        earlierEdits.removeAll()
+        learningBase = nil
     }
 
     func copyDraft() {
@@ -71,7 +94,7 @@ final class VoiceInput {
     var showSettings = false
     var alert: String?
     // The native text views use UTF-16 selections. Do not count Swift Characters here.
-    @ObservationIgnored var selection = NSRange(location: 0, length: 0)
+    var selection = NSRange(location: 0, length: 0)
     @ObservationIgnored var restoreFocus = false
     @ObservationIgnored private var base = ""
     private var transcript = ""
@@ -118,6 +141,8 @@ final class VoiceInput {
     func tryVoice() {
         guard phase == .idle else { return }
         target = nil
+        draftContext = nil
+        draftWords = []
         phase = .editing
     }
 
@@ -143,6 +168,7 @@ final class VoiceInput {
         switch phase {
         case .idle, .editing, .minimized: press(target: target)
         case .recording: release()
+        case .refining where canAppend: press(target: target)
         case .finishing, .refining: break
         }
     }
@@ -158,12 +184,16 @@ final class VoiceInput {
     }
 
     func press(target: VoiceTarget?, edit: Bool = false) {
-        guard !busy, target != nil || phase != .idle else { return }
+        guard !busy || (canAppend && !edit), target != nil || phase != .idle else { return }
         do {
             let before = ProcessInfo.processInfo.systemUptime
             let mode = DictationMode.current(library.defaults)
-            vocabulary = library.vocabulary(project: edit || target == nil ? [] : projectWords, mode: mode)
-            guard let recognizer = try VoiceProvider.selected.recognizer(hotwords: vocabulary.hotwords) else {
+            let scope = phase == .idle ? context : draftContext
+            let words = phase == .idle ? projectWords : draftWords
+            let project = scope?.root.map { ($0 as NSString).lastPathComponent }
+            let hints = library.vocabulary(project: edit || target == nil ? [] : [project].compactMap { $0 } + words,
+                                            mode: mode, context: target == nil ? nil : scope)
+            guard let recognizer = try VoiceProvider.selected.recognizer(hotwords: hints.hotwords) else {
                 showSettings = true
                 return
             }
@@ -183,12 +213,19 @@ final class VoiceInput {
             let audio = try mic.start()
             microphone = mic
             startupMS = Int((ProcessInfo.processInfo.systemUptime - before) * 1000)
-            start(target: target, provider: recognizer, audio: audio, edit: edit)
+            start(target: target, provider: recognizer, audio: audio, edit: edit, hints: hints)
         } catch { alert = error.localizedDescription }
     }
 
-    func start(target: VoiceTarget?, provider: any SpeechRecognitionProvider, audio: VoiceAudio, edit: Bool = false) {
-        guard !busy else { return }
+    func start(target: VoiceTarget?, provider: any SpeechRecognitionProvider, audio: VoiceAudio,
+               edit: Bool = false, hints: VoiceVocabulary? = nil) {
+        guard !busy || (canAppend && !edit) else { return }
+        if canAppend {
+            // Cancel the waiter, leaving the independent requests running.
+            task?.cancel()
+            transcript = ""
+            releasedAt = nil
+        }
         if edit {
             guard phase == .editing, !text.isEmpty else { return }
             guard selection.length == 0 || Range(selection, in: text) != nil else { return }
@@ -196,8 +233,15 @@ final class VoiceInput {
         }
         let id = UUID()
         holdID = id
-        previous = phase
-        if phase == .idle { self.target = target }
+        previous = canAppend ? .editing : phase
+        refined = false
+        if phase == .idle {
+            self.target = target
+            draftContext = target == nil ? nil : context
+            draftWords = target == nil ? [] : projectWords
+        }
+        vocabulary = hints ?? library.vocabulary(project: draftWords, mode: DictationMode.current(library.defaults),
+                                                 context: draftContext)
         base = text
         started = Date()
         message = nil
@@ -223,22 +267,56 @@ final class VoiceInput {
     }
 
     private func receive(_ result: String, id: UUID) {
-        guard id == holdID, phase != .refining, !result.isEmpty else { return }
+        guard id == holdID, phase != .refining, transcript != result,
+              !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         transcript = result
         if !editingByVoice { text = base + result }
     }
 
     var liveText: String { editingByVoice ? transcript : text }
 
+    func apply(_ action: VoiceTransform) {
+        guard phase == .editing, canEditByVoice else { return }
+        let range = selection.length == 0 ? NSRange(location: 0, length: text.utf16.count) : selection
+        guard let selected = Range(range, in: text) else {
+            message = String(localized: "Select the text again to edit it.")
+            return
+        }
+        let input = String(text[selected])
+        guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let id = UUID()
+        holdID = id
+        previous = .editing
+        base = text
+        transcript = input
+        transform = action
+        editRange = range
+        message = nil
+        finishTranscript(id: id)
+    }
+
+    func insertSnippet(_ snippet: VoiceSnippet) {
+        guard phase == .editing, Range(selection, in: text) != nil else { return }
+        let before = text
+        text = (before as NSString).replacingCharacters(in: selection, with: snippet.expansion)
+        original = before
+        selection = NSRange(location: selection.location + snippet.expansion.utf16.count, length: 0)
+        learningBase = nil
+        editorRevision += 1
+    }
+
     private func processor(_ input: String) throws -> VoiceRefiner? {
-        if let loadRefiner { return try loadRefiner() }
         let defaults = library.defaults
         let mode = DictationMode.current(defaults)
         guard mode != .raw else { return nil }
+        if let loadRefiner { return try loadRefiner() }
         if !editingByVoice && !retrying && DictationMode.isSimple(input)
             && (mode == .cleanup || defaults.string(forKey: DeepSeekRefinement.promptKey) == nil)
             && vocabulary.hints(for: input).isEmpty { return nil }
         guard let credential = try VoiceSecret.deepseek.read() else { return nil }
+        if let transform {
+            return try DeepSeekRefinement.configured(data: credential, defaults: defaults, instruction: transform.instruction(in: defaults))
+        }
         let source = editRange.map { (base as NSString).substring(with: $0) }
         return try DeepSeekRefinement.configured(data: credential, defaults: defaults,
                                                  hints: vocabulary.hints(for: input), edit: source)
@@ -250,12 +328,30 @@ final class VoiceInput {
         if let releasedAt { finalMS = Int((ProcessInfo.processInfo.systemUptime - releasedAt) * 1000) }
         let transcript = self.transcript
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            complete(error: nil)
+            if segments.isEmpty { complete(error: nil) }
+            else { awaitSegments(id: id) }
+            return
+        }
+        if !editingByVoice, !retrying, let expansion = VoiceSnippet.expand(transcript, in: library.snippets) {
+            expandedSnippet = true
+            if segments.isEmpty {
+                text = base + expansion
+                original = base + transcript
+                complete(error: nil)
+            } else {
+                segments.append(Segment(raw: transcript, fallback: expansion, result: Task { expansion }))
+                awaitSegments(id: id)
+            }
+            return
+        }
+        if !editingByVoice {
+            processDictation(transcript, id: id)
             return
         }
         do {
-            guard let refine = try processor(transcript) else {
-                complete(error: editingByVoice || retrying ? String(localized: "Enable cleanup and save a key first.") : nil)
+            let refine = try processor(transcript)
+            guard let refine else {
+                complete(error: String(localized: "Enable cleanup and save a key first."))
                 return
             }
             phase = .refining
@@ -263,15 +359,11 @@ final class VoiceInput {
                 do {
                     let result = try await refine(transcript)
                     guard let self, self.holdID == id else { return }
-                    if let range = self.editRange {
-                        self.text = (self.base as NSString).replacingCharacters(in: range, with: result)
-                        self.replacementSelection = NSRange(location: range.location, length: result.utf16.count)
-                        if self.text != self.base { self.original = self.base }
-                    } else {
-                        let raw = self.text
-                        self.text = self.base + result
-                        if raw != self.text { self.original = raw }
-                    }
+                    guard let range = self.editRange else { return }
+                    self.text = (self.base as NSString).replacingCharacters(in: range, with: result)
+                    self.replacementSelection = NSRange(location: range.location, length: result.utf16.count)
+                    if self.text != self.base { self.original = self.base }
+                    self.refined = true
                     self.complete(error: nil)
                 } catch {
                     guard let self, self.holdID == id else { return }
@@ -284,9 +376,66 @@ final class VoiceInput {
         }
     }
 
+    private func processDictation(_ raw: String, id: UUID) {
+        let mode = DictationMode.current(library.defaults)
+        let spelling = vocabulary.spelling(for: raw, mode: mode)
+        let job: Task<String, Error>
+        do {
+            let refine = try processor(spelling.text)
+            if refine == nil && segments.isEmpty {
+                text = base + spelling.text
+                if raw != spelling.text { original = base + raw }
+                complete(error: retrying ? String(localized: "Enable cleanup and save a key first.") : nil)
+                return
+            }
+            job = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                guard let refine else { return spelling.text }
+                let output = try await refine(spelling.text)
+                try Task.checkCancellation()
+                guard VoiceIntegrity.accepts(output, for: spelling) else {
+                    throw DeepSeekRefinement.Failure.changedMeaning
+                }
+                return output
+            }
+        } catch {
+            job = Task { throw error }
+        }
+        if segments.isEmpty { batchPrefix = base }
+        segments.append(Segment(raw: raw, fallback: spelling.text, result: job))
+        awaitSegments(id: id)
+    }
+
+    private func awaitSegments(id: UUID) {
+        base = batchPrefix
+        transcript = segments.map(\.raw).joined()
+        text = base + transcript
+        phase = .refining
+        task = Task { [weak self, segments] in
+            var combined = ""
+            var failure: DeepSeekRefinement.Failure?
+            for segment in segments {
+                do { combined += try await segment.result.value }
+                catch {
+                    combined += segment.fallback
+                    failure = error as? DeepSeekRefinement.Failure ?? .unavailable
+                }
+                guard !Task.isCancelled else { return }
+            }
+            guard let self, self.holdID == id else { return }
+            let raw = self.text
+            self.text = self.base + combined
+            if raw != self.text { self.original = raw }
+            self.refined = failure == nil
+            self.complete(error: failure?.localizedDescription)
+        }
+    }
+
     func recover(_ value: String, target: VoiceTarget?, retry: Bool = false) {
         guard phase == .idle else { return }
         self.target = target
+        draftContext = target == nil ? nil : context
+        draftWords = target == nil ? [] : projectWords
         phase = .editing
         text = value
         selection = NSRange(location: text.utf16.count, length: 0)
@@ -305,7 +454,7 @@ final class VoiceInput {
         transcript = raw
         holdID = id
         retrying = true
-        vocabulary = library.vocabulary(project: [], mode: DictationMode.current(library.defaults))
+        vocabulary = library.vocabulary(project: draftWords, mode: DictationMode.current(library.defaults), context: draftContext)
         finishTranscript(id: id)
     }
 
@@ -350,9 +499,21 @@ final class VoiceInput {
         }
         if !wasEditing && !empty {
             let result = String(decoding: text.utf8.dropFirst(base.utf8.count), as: UTF8.self)
-            library.record(raw: transcript, result: result)
-            retryText = error == nil ? nil : transcript
-            learningBase = text
+            if !expandedSnippet { library.record(raw: transcript, result: result) }
+            retryText = error == nil || expandedSnippet || segments.count > 1 ? nil : result
+            // Supplementing speech must not discard a manual correction. Keep a
+            // bounded snapshot only until confirmation, while the prefix still matches.
+            if !retrying, let prior = learningBase, library.defaults.bool(forKey: VoiceLibrary.learnKey),
+               base.utf8.count <= 16384, base.hasPrefix(prior.prefix), base != prior.prefix + prior.cleaned {
+                earlierEdits.append((prior, base))
+                if earlierEdits.count > 7 { earlierEdits.removeFirst() }
+            }
+            // An attached tab without a reported directory is not a local tryout.
+            // Never turn its project terms into global corrections.
+            let scoped = target == nil || draftContext != nil
+            learningBase = !expandedSnippet && scoped && library.defaults.bool(forKey: VoiceLibrary.learnKey)
+                ? VoiceSample(raw: transcript, cleaned: result, prefix: base, context: draftContext, id: holdID ?? UUID())
+                : nil
         } else if wasEditing {
             learningBase = nil
         }
@@ -381,7 +542,12 @@ final class VoiceInput {
 
     private func stop() {
         holdID = nil
+        for segment in segments { segment.result.cancel() }
+        segments.removeAll()
+        batchPrefix = ""
         editRange = nil
+        transform = nil
+        expandedSnippet = false
         releasedAt = nil
         retrying = false
         transcript = ""
@@ -396,6 +562,16 @@ final class VoiceInput {
     func cancelHold() {
         if phase == .refining { useOriginal(); return }
         guard busy else { return }
+        if !segments.isEmpty {
+            task?.cancel()
+            timeout?.cancel()
+            microphone?.stop()
+            microphone = nil
+            let id = UUID()
+            holdID = id
+            awaitSegments(id: id)
+            return
+        }
         stop()
         text = base
         base = ""
@@ -417,8 +593,12 @@ final class VoiceInput {
         stop()
         phase = .idle
         target = nil
+        draftContext = nil
+        draftWords = []
         text = ""
+        refined = false
         learningBase = nil
+        earlierEdits.removeAll()
         base = ""
         message = nil
         selection = NSRange(location: 0, length: 0)

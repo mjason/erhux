@@ -100,6 +100,7 @@ struct VoiceSettings: View {
     @State private var words = ""
     @State private var automatic: [VoiceTerm] = []
     @State private var learn = false
+    @State private var memory = VoiceMemorySettings()
     @State private var context = false
     @State private var history = false
     private let library = VoiceLibrary.shared
@@ -125,7 +126,7 @@ struct VoiceSettings: View {
                     case 1: RefinementSection(preferences: $refinement)
                     default:
                         VocabularySettings(words: $words, automatic: $automatic, learn: $learn, context: $context,
-                                           history: $history, library: library)
+                                           history: $history, memory: $memory, library: library)
                     }
                 }
                 .formStyle(.grouped)
@@ -133,6 +134,7 @@ struct VoiceSettings: View {
             .onAppear {
                 words = library.personal.map(\.line).joined(separator: "\n")
                 automatic = library.learned
+                memory = VoiceMemorySettings(library.defaults)
                 learn = library.defaults.bool(forKey: VoiceLibrary.learnKey)
                 context = library.defaults.bool(forKey: VoiceLibrary.contextKey)
                 history = library.defaults.bool(forKey: VoiceLibrary.historyKey)
@@ -292,6 +294,13 @@ struct VoiceSettings: View {
                 error = String(localized: "Check duplicate or invalid terms. Use 2–48 letters, digits, spaces or . _ + # - per term.")
                 return
             }
+            let shortcuts = VoiceSnippet.parse(memory.snippets)
+            let count = memory.snippets.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+            guard shortcuts.count == count, count <= 100 else {
+                page = 2
+                error = String(localized: "Use up to 100 unique triggers with 2–48 characters and expansions of up to 1,024 characters.")
+                return
+            }
             let endpoint = try refinement.validatedEndpoint()
             if provider == .apple {
                 UserDefaults.standard.set(language, forKey: "voice.apple.language")
@@ -300,7 +309,13 @@ struct VoiceSettings: View {
             try refinement.save(endpoint: endpoint)
             let defaults = UserDefaults.standard
             library.saveWords(terms, automatic: automatic)
-            library.setLearning(learn)
+            for entry in library.memories {
+                if let confirm = memory.actions[entry.id] { library.manage(entry, confirm: confirm) }
+            }
+            memory.actions.removeAll()
+            defaults.set(memory.snippets, forKey: VoiceLibrary.snippetKey)
+            defaults.set(memory.folderOnly, forKey: VoiceLibrary.folderKey)
+            library.setLearning(learn, ai: memory.ai)
             defaults.set(context, forKey: VoiceLibrary.contextKey)
             defaults.set(history, forKey: VoiceLibrary.historyKey)
             if !history { library.delete() }
@@ -361,6 +376,7 @@ private struct RefinementPreferences {
     var mode = DictationMode.current()
     var address = UserDefaults.standard.string(forKey: DeepSeekRefinement.addressKey) ?? DeepSeekRefinement.defaultAddress
     var prompt = UserDefaults.standard.string(forKey: DeepSeekRefinement.promptKey) ?? DeepSeekRefinement.defaultPrompt
+    var toolPrompts = UserDefaults.standard.dictionary(forKey: VoiceTransform.promptsKey) as? [String: String] ?? [:]
     var savedEndpoint: URL?
     var key = ""
     var remove = false
@@ -392,6 +408,10 @@ private struct RefinementPreferences {
         address = endpoint.absoluteString
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { prompt = DeepSeekRefinement.defaultPrompt }
         let defaults = UserDefaults.standard
+        toolPrompts = toolPrompts.filter { key, value in
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && VoiceTransform(rawValue: key)?.prompt != value
+        }
+        defaults.set(toolPrompts, forKey: VoiceTransform.promptsKey)
         defaults.set(mode.rawValue, forKey: DictationMode.key)
         defaults.set(address, forKey: DeepSeekRefinement.addressKey)
         defaults.set(prompt == DeepSeekRefinement.defaultPrompt ? nil : prompt, forKey: DeepSeekRefinement.promptKey)
@@ -407,6 +427,7 @@ private enum VoiceSettingsError: LocalizedError {
 
 private struct RefinementSection: View {
     @Binding var preferences: RefinementPreferences
+    @State private var tool = VoiceTransform.prompt
 
     var body: some View {
         Section("Dictation Cleanup · DeepSeek Flash") {
@@ -444,6 +465,30 @@ private struct RefinementSection: View {
                         .padding(6)
                         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                 }
+            }
+            DisclosureGroup("Draft Tool Prompts") {
+                Picker("Draft Tools", selection: $tool) {
+                    ForEach(VoiceTransform.allCases, id: \.self) { action in
+                        Text(action.title).tag(action)
+                    }
+                }
+                .pickerStyle(.menu)
+                TextEditor(text: Binding(
+                    get: { [tool] in preferences.toolPrompts[tool.rawValue] ?? tool.prompt },
+                    set: { [tool] value in preferences.toolPrompts[tool.rawValue] = value }
+                ))
+                    .id(tool)
+                    .font(.body)
+                    .autocorrectionDisabled()
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 120)
+                    .padding(6)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                Button("Restore Default") { preferences.toolPrompts.removeValue(forKey: tool.rawValue) }
+                    .disabled(preferences.toolPrompts[tool.rawValue] == nil)
+                    #if os(macOS)
+                    .workspaceButtonStyle()
+                    #endif
             }
             Text("With a key, cleanup sends new transcripts and spelling hints to this API, even with Apple recognition. Voice edits also send the selection or full draft. No audio is sent for cleanup. Charges may apply. Without a key, cleanup is off.")
                 .font(.callout).foregroundStyle(.secondary)

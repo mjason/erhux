@@ -46,6 +46,7 @@ struct DoubaoASR: SpeechRecognitionProvider {
             // The service acknowledges the configuration before accepting audio.
             let ack = try await receive(socket)
             guard !ack.last else { throw VoiceError.invalidResponse }
+            if let text = ack.text { await update(text) }
             try await withThrowingTaskGroup(of: Bool.self) { group in
                 group.addTask {
                     var packets = DoubaoFrame.Packets()
@@ -88,7 +89,8 @@ struct DoubaoASR: SpeechRecognitionProvider {
 enum DoubaoFrame {
     static func start(hotwords: [String] = []) throws -> Data {
         var request: [String: Any] = ["model_name": "bigmodel", "result_type": "full",
-                                      "enable_nonstream": false, "enable_punc": true]
+                                      "enable_nonstream": false, "enable_punc": true,
+                                      "enable_itn": true, "show_utterances": true]
         if !hotwords.isEmpty {
             let context = try JSONSerialization.data(withJSONObject: ["hotwords": hotwords.map { ["word": $0] }])
             request["corpus"] = ["context": String(decoding: context, as: UTF8.self)]
@@ -161,14 +163,19 @@ enum DoubaoFrame {
         }
         let last = flags & 2 != 0
         if body.isEmpty { return Response(text: nil, last: last) }
-        struct Payload: Decodable {
-            struct Result: Decodable { let text: String? }
-            let result: Result?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: body) else {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw VoiceError.invalidResponse
         }
-        return Response(text: payload.result?.text, last: last)
+        // Full snapshots replace the previous hypothesis. "definite" ends a sentence,
+        // never a hold. A final frame may acknowledge the last nonempty snapshot.
+        let result = (json["result"] as? [String: Any]) ?? (json["result"] as? [[String: Any]])?.first ?? json
+        let full = result["text"] as? String
+        if let full, !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Response(text: full, last: last)
+        }
+        let parts = (result["utterances"] as? [[String: Any]])?.compactMap { $0["text"] as? String }
+        let combined = parts?.joined() ?? ""
+        return Response(text: combined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : combined, last: last)
     }
 
     private static func gunzip(_ data: Data) throws -> Data {

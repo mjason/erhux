@@ -8,6 +8,8 @@ struct WorkspaceView: View {
     #endif
 
     @State private var voice = VoiceInput()
+    @AppStorage(VoiceLibrary.learnKey) private var learnVoice = false
+    @AppStorage(VoiceLibrary.contextKey) private var projectHints = false
     @State private var showVoiceHistory = false
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
@@ -130,17 +132,41 @@ struct WorkspaceView: View {
 
     private func updateProjectWords() {
         voice.projectWords = []
-        guard let directory = session.nativeStatus?.activeDirectory, !directory.isEmpty else { return }
+        guard let directory = session.nativeStatus?.activeDirectory, !directory.isEmpty,
+              let profile = session.profile else { voice.context = nil; return }
+        let server = profile.endpoint
+        if voice.context?.directory != directory || voice.context?.server != server {
+            voice.context = VoiceContext(server: server, directory: directory)
+        }
         let name = (directory as NSString).lastPathComponent
         guard let review, review.remote.profile == session.profile,
               review.initialDirectory == directory || review.project?.root == directory else {
             voice.projectWords = [name]
             return
         }
+        if let project = review.project, project.git { voice.context?.project = project.root }
         let files = [(review.file as NSString).lastPathComponent] + review.tabs.map(\.name)
             + review.visible.lazy.filter { !$0.ignored && !$0.dir }.prefix(48).map(\.name)
         let source = review.mode == .source && !review.loading ? review.source : ""
         voice.projectWords = VoiceVocabulary.projectWords(name: name, files: files, source: source)
+    }
+
+    private var projectLookup: VoiceContext? {
+        guard learnVoice || projectHints, let profile = session.profile,
+              let cwd = session.nativeStatus?.activeDirectory, !cwd.isEmpty else { return nil }
+        return VoiceContext(server: profile.endpoint, directory: cwd)
+    }
+
+    private func resolveVoiceProject() async {
+        guard let context = projectLookup, let remote = session.reviewRemote else { return }
+        // Resolve just the root, without fetching any source or walking the file tree.
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let project = try JSONDecoder().decode(ReviewStore.Project.self, from: await remote.fetch("open"))
+            guard !Task.isCancelled, project.git, projectLookup == context,
+                  context.contains(project.root) else { return }
+            voice.context?.project = project.root
+        } catch { /* Directory-scoped learning works without workspace support. */ }
     }
 
     private func restoreTerminalFocus() {
@@ -213,6 +239,7 @@ struct WorkspaceView: View {
         }
         .onChange(of: session.voiceTarget) { _, _ in voice.interrupt(); updateProjectWords() }
         .onChange(of: session.nativeStatus?.activeDirectory, initial: true) { _, _ in updateProjectWords() }
+        .task(id: projectLookup) { await resolveVoiceProject() }
         .sheet(isPresented: $showVoiceHistory) { VoiceHistoryView(voice: voice, session: session) }
         .onChange(of: sheet?.id) { _, id in if id != nil { session.closeSPC(); session.closeMonitor(); voice.interrupt() } }
         #if os(macOS)

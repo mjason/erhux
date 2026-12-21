@@ -33,11 +33,11 @@ struct VoiceRecordButton: View {
 
     // The terminal toolbar stays visible behind the draft, but only one mic is active.
     private var phase: VoiceInput.Phase { !supplement && voice.panelVisible ? .idle : voice.phase }
-    private var processing: Bool { phase == .finishing || phase == .refining }
+    private var processing: Bool { phase == .finishing || (phase == .refining && !voice.canAppend) }
     private var recording: Bool { phase == .recording }
     private var title: String {
         if recording { return String(localized: "Stop Recording") }
-        if phase == .refining { return String(localized: "Refining text…") }
+        if phase == .refining && !voice.canAppend { return String(localized: "Refining text…") }
         if phase == .finishing { return String(localized: "Finishing transcription…") }
         return voice.text.isEmpty ? String(localized: "Start Recording") : String(localized: "Add Voice")
     }
@@ -185,12 +185,16 @@ struct VoiceLayer: View {
                     if voice.editingByVoice { Text("Voice Edit").font(.headline) }
                     else { Text("Voice Input").font(.headline) }
                     if voice.busy { VoiceRecordingStatus(voice: voice) }
+                    else if voice.refined { Text("DeepSeek · Processed").font(.caption).foregroundStyle(.secondary) }
                     else { Text(voice.text.isEmpty ? emptyHint : String(localized: "Ready to edit")).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
                 if voice.phase == .refining {
                     Button("Use Original", action: voice.useOriginal).workspaceButtonStyle()
                 } else {
+                    if !voice.busy && (voice.canEditByVoice || !voice.library.snippets.isEmpty) {
+                        draftTools
+                    }
                     if voice.original != nil && !voice.busy {
                         headerButton("arrow.uturn.backward", String(localized: "Use Original"), action: voice.useOriginal)
                     }
@@ -278,11 +282,11 @@ struct VoiceLayer: View {
     }
 
     @ViewBuilder private var recordingControl: some View {
-        if voice.editingByVoice {
+        if voice.editingByVoice && voice.phase != .refining {
             Button("Stop Recording", systemImage: "stop.fill", action: voice.release)
                 .foregroundStyle(.red).workspaceButtonStyle()
                 .disabled(voice.phase != .recording)
-        } else {
+        } else if !voice.busy || voice.canAppend || voice.phase == .recording {
             if voice.canEditByVoice && !voice.busy {
                 Button(action: voice.toggleVoiceEdit) {
                     Label("Voice Edit", systemImage: "pencil.and.outline")
@@ -345,6 +349,38 @@ struct VoiceLayer: View {
         guard let mode = session.terminal.terminalInputStateSnapshot() else { return }
         voice.insert(into: session.voiceTarget, bracketed: mode.bracketedPasteMode,
                      submit: submit, send: session.terminal.send(data:))
+    }
+
+    private var draftTools: some View {
+        Menu {
+            if voice.canEditByVoice {
+                Section(voice.selection.length > 0 ? String(localized: "Send Selection to DeepSeek") : String(localized: "Send Entire Draft to DeepSeek")) {
+                    ForEach(VoiceTransform.allCases, id: \.self) { action in
+                        Button { voice.apply(action) } label: { Label(action.title, systemImage: action.icon) }
+                    }
+                }
+            }
+            if !voice.library.snippets.isEmpty {
+                Section("Voice Snippets") {
+                    ForEach(voice.library.snippets) { snippet in
+                        Button { voice.insertSnippet(snippet) } label: { Text(verbatim: snippet.trigger) }
+                    }
+                }
+            }
+        } label: {
+            Label("Draft Tools", systemImage: "wand.and.stars")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 18, height: 18)
+        }
+        #if os(macOS)
+        .menuStyle(.button)
+        #endif
+        .menuIndicator(.hidden)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .workspaceButtonStyle()
+        .help("Draft Tools")
     }
 
     private func headerButton(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {

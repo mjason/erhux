@@ -98,17 +98,30 @@ struct VoiceTerm: Codable, Hashable, Identifiable, Sendable {
         guard valid(heard), valid(word), !word.contains(" "), word.count <= 32,
               word.contains(where: { $0.isASCII && $0.isLetter }), heard.count <= 32,
               !word.allSatisfy({ $0.isHexDigit }) else { return nil }
+        if heard.allSatisfy(\.isASCII) && word.allSatisfy(\.isASCII) {
+            let oldKey = heard.lowercased().filter { $0.isLetter || $0.isNumber }
+            let newKey = word.lowercased().filter { $0.isLetter || $0.isNumber }
+            guard VoiceVocabulary.close(oldKey, newKey, newKey.count >= 7 ? 2 : 1) else { return nil }
+        }
         return Self(heard: heard, word: word)
     }
 }
 
 struct VoiceVocabulary: Sendable {
     let terms: [VoiceTerm]
+    private let tentative: [VoiceTerm]
+    private let corrections: [VoiceTerm]
 
-    init(personal: [VoiceTerm] = [], project: [String] = [], coding: Bool = true) {
+    init(personal: [VoiceTerm] = [], project: [String] = [], coding: Bool = true, tentative: [VoiceTerm] = []) {
+        corrections = personal.filter { $0.heard != $0.word }
         var seen = Set<String>()
         let local = coding ? project.filter(VoiceTerm.valid).prefix(100).map { VoiceTerm(heard: $0, word: $0) } : []
         terms = (personal + local + (coding ? VoiceTerm.builtins : [])).filter { seen.insert($0.id).inserted }
+        self.tentative = tentative.filter { seen.insert($0.id).inserted }
+    }
+
+    func spelling(for text: String, mode: DictationMode) -> VoiceSpelling {
+        VoiceSpelling(text, rules: mode == .raw ? [] : corrections)
     }
 
     var hotwords: [String] {
@@ -134,7 +147,7 @@ struct VoiceVocabulary: Sendable {
                 groups[joined.count, default: []].append((joined, phrase))
             }
         }
-        for term in terms {
+        for term in terms + tentative {
             let key = compact(term.heard)
             guard key.count >= 2 else { continue }
             if normalized.contains(key) {
@@ -156,7 +169,7 @@ struct VoiceVocabulary: Sendable {
         return Array((matches + possible).prefix(12))
     }
 
-    private static func close(_ a: String, _ b: String, _ limit: Int) -> Bool {
+    static func close(_ a: String, _ b: String, _ limit: Int) -> Bool {
         let rhs = Array(b.utf8)
         var costs = Array(0...rhs.count)
         for (i, byte) in a.utf8.enumerated() {
@@ -203,6 +216,11 @@ final class VoiceLibrary {
     private var pending: [VoiceTerm]
     private(set) var history: [DictationRecord]
     var timing: (start: Int, final: Int, cleanup: Int)?
+    private(set) var memories: [VoiceMemory]
+    @ObservationIgnored private var learners: [UUID: Task<Void, Never>] = [:]
+    static let aiKey = "voice.aiLearning"
+    static let folderKey = "voice.folderOnly"
+    static let snippetKey = "voice.snippets"
     static let learnKey = "voice.learn"
     static let contextKey = "voice.projectTerms"
     static let historyKey = "voice.historyEnabled"
@@ -213,16 +231,100 @@ final class VoiceLibrary {
             guard let data = defaults.data(forKey: key) else { return [] }
             return (try? JSONDecoder().decode([T].self, from: data)) ?? []
         }
+        memories = read("voice.memories")
         personal = read("voice.personal")
         learned = read("voice.learned")
         pending = read("voice.pending")
         history = defaults.bool(forKey: Self.historyKey) ? read("voice.history") : []
     }
 
-    func vocabulary(project: [String], mode: DictationMode) -> VoiceVocabulary {
-        VoiceVocabulary(personal: personal + learned,
-                        project: defaults.bool(forKey: Self.contextKey) ? project : [],
-                        coding: mode == .coding)
+    var snippets: [VoiceSnippet] { VoiceSnippet.parse(defaults.string(forKey: Self.snippetKey) ?? "") }
+
+    func vocabulary(project: [String], mode: DictationMode, context: VoiceContext? = nil) -> VoiceVocabulary {
+        var local = [VoiceMemory]()
+        let learning = defaults.bool(forKey: Self.learnKey)
+        if let context, learning {
+            local = memories.filter { $0.priority(in: context) > 0 }
+                .sorted { $0.priority(in: context) > $1.priority(in: context) }
+        }
+        return VoiceVocabulary(personal: personal + local.filter(\.confirmed).map(\.term) + (learning ? learned : []),
+                               project: defaults.bool(forKey: Self.contextKey) ? project : [],
+                               coding: mode == .coding,
+                               tentative: local.filter { !$0.confirmed }.map(\.term))
+    }
+
+    private func storeMemories() {
+        defaults.set(try? JSONEncoder().encode(memories), forKey: "voice.memories")
+    }
+
+    func manage(_ entry: VoiceMemory, confirm: Bool) {
+        guard let index = memories.firstIndex(where: { $0.id == entry.id }) else { return }
+        cancelLearning()
+        if confirm {
+            memories[index].confirmations = max(2, entry.confirmations)
+            memories.removeAll { $0.id != entry.id && $0.server == entry.server &&
+                $0.path == entry.path && $0.isProject == entry.isProject && $0.term.id == entry.term.id }
+        }
+        else { memories.remove(at: index) }
+        storeMemories()
+    }
+
+    private func cancelLearning() {
+        for task in learners.values { task.cancel() }
+        learners.removeAll()
+    }
+
+    func remember(_ pairs: [VoiceTerm], in context: VoiceContext) {
+        guard defaults.bool(forKey: Self.learnKey) else { return }
+        let root = defaults.bool(forKey: Self.folderKey) ? nil : context.root
+        let path = root ?? context.directory
+        var seen = Set<String>()
+        for term in pairs where seen.insert(term.id).inserted && !personal.contains(where: { $0.id == term.id }) {
+            let matches = memories.filter { $0.server == context.server && $0.path == path &&
+                $0.isProject == (root != nil) && $0.term.id == term.id }
+            let previous = matches.first { $0.term.word == term.word }
+            let count = (previous?.confirmations ?? 0) + 1
+            // A single different spelling must not erase a confirmed correction.
+            let superseded = Set(matches.filter { !$0.confirmed || count >= 2 }.map(\.id))
+            memories.removeAll { superseded.contains($0.id) }
+            memories.insert(VoiceMemory(id: previous?.id ?? UUID(), server: context.server, path: path,
+                                        isProject: root != nil, term: term, confirmations: count), at: 0)
+        }
+        memories = Array(memories.prefix(400))
+        storeMemories()
+    }
+
+    func confirm(_ sample: VoiceSample, final: String, judge: VoiceRefiner? = nil) {
+        guard defaults.bool(forKey: Self.learnKey), final != sample.prefix + sample.cleaned else { return }
+        let ai = defaults.bool(forKey: Self.aiKey) && DictationMode.current(defaults) != .raw
+        let id = sample.id
+        guard learners[id] == nil, learners.count < 8 else { return }
+        learners[id] = Task { [weak self] in
+            defer { self?.learners[id] = nil }
+            let changes = await Task.detached(priority: .utility) { sample.changes(final: final) }.value
+            guard let self, !Task.isCancelled, !changes.isEmpty else { return }
+            guard let context = sample.context else {
+                // Tryout has no project. Keep its single-spelling learning strictly local.
+                if let term = VoiceTerm.correction(from: sample.prefix + sample.cleaned, to: final),
+                   changes.contains(term) { learn(from: sample.prefix + sample.cleaned, to: final) }
+                return
+            }
+            do {
+                if ai, let classify = try judge ?? DeepSeekRefinement.configured(
+                    data: VoiceSecret.deepseek.read(), defaults: defaults, instruction: VoiceSample.prompt
+                ) {
+                    let payload = String(decoding: try JSONEncoder().encode(changes), as: UTF8.self)
+                    let response = try await classify(payload)
+                    guard !Task.isCancelled, defaults.bool(forKey: Self.aiKey) else { return }
+                    remember(VoiceSample.approved(response, from: changes), in: context)
+                    return
+                }
+            } catch { /* Fall back to the stricter local spelling check. */ }
+            guard !Task.isCancelled else { return }
+            let local = await Task.detached(priority: .utility) { changes.filter(VoiceIntegrity.localCorrection) }.value
+            guard !Task.isCancelled, !local.isEmpty else { return }
+            remember(local, in: context)
+        }
     }
 
     func saveWords(_ words: [VoiceTerm], automatic: [VoiceTerm]) {
@@ -232,9 +334,13 @@ final class VoiceLibrary {
         defaults.set(try? JSONEncoder().encode(automatic), forKey: "voice.learned")
     }
 
-    func setLearning(_ enabled: Bool) {
+    func setLearning(_ enabled: Bool, ai: Bool = false) {
+        cancelLearning()
+        defaults.set(enabled && ai, forKey: Self.aiKey)
         defaults.set(enabled, forKey: Self.learnKey)
         if !enabled {
+            memories.removeAll { !$0.confirmed }
+            storeMemories()
             pending = []
             defaults.removeObject(forKey: "voice.pending")
         }

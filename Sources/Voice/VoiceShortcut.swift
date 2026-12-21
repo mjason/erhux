@@ -137,7 +137,7 @@ extension VoiceInput {
             return event.type == .keyDown && event.keyCode == key.code
         }
         guard enabled, shortcut.matches(event) else { return false }
-        if !busy && (event.type != .keyDown || !event.isARepeat) {
+        if (!busy || canAppend) && (event.type != .keyDown || !event.isARepeat) {
             heldKey = shortcut
             press(target: target)
         }
