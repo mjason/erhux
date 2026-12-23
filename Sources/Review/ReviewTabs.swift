@@ -112,34 +112,43 @@ private struct ReviewTabButton: View {
                 .frame(height: 48)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(WorkspaceRowStyle())
             .accessibilityLabel(dirty ? String(localized: "\(tab.path), unsaved") : tab.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .help(tab.path)
 
             Button(action: close) {
-                ZStack {
-                    if dirty && !hoveringClose {
-                        Circle().fill(ReviewMetrics.accent).frame(width: 8, height: 8)
-                    } else {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(hoveringClose ? 1 : selected || hovering ? 0.78 : 0.45))
-                    }
+                if dirty && !hoveringClose {
+                    Circle().fill(ReviewMetrics.accent).frame(width: 8, height: 8)
+                } else {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
                 }
-                .frame(width: 20, height: 20)
-                .background(.white.opacity(hoveringClose ? 0.12 : 0), in: Circle())
-                .frame(width: ReviewMetrics.hit, height: 44)
-                .contentShape(Rectangle())
-                .onHover { hoveringClose = $0 }
             }
+            .buttonStyle(ReviewTabCloseStyle(hovering: hoveringClose, emphasized: selected || hovering))
+            .onHover { hoveringClose = $0 }
             .help("Close \(tab.path)").accessibilityLabel("Close \(tab.path)")
         }
-        .buttonStyle(WorkspaceRowStyle())
         .background(selected ? Color(white: 0.075) : .white.opacity(hovering ? 0.05 : 0), ignoresSafeAreaEdges: [])
         .overlay(alignment: .top) {
             if selected { Rectangle().fill(ReviewMetrics.accent).frame(height: 2) }
         }
         .onHover { hovering = $0 }
+    }
+}
+
+private struct ReviewTabCloseStyle: ButtonStyle {
+    let hovering: Bool
+    let emphasized: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .foregroundStyle(.white.opacity(pressed || hovering ? 1 : emphasized ? 0.78 : 0.45))
+            .frame(width: 20, height: 20)
+            .background(.white.opacity(pressed ? 0.22 : hovering ? 0.12 : 0), in: Circle())
+            .frame(width: ReviewMetrics.hit, height: 44)
+            .contentShape(Rectangle())
     }
 }
 
