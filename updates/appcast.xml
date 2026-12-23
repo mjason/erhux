@@ -3,6 +3,14 @@
   <channel>
     <title>ErhuX macOS</title>
     <item>
+      <title>ErhuX 0.1.36</title>
+      <pubDate>Wed, 23 Dec 2026 05:59:12 +0000</pubDate>
+      <sparkle:version>37</sparkle:version>
+      <sparkle:shortVersionString>0.1.36</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/mjason/erhux/releases/download/v0.1.36/ErhuX-0.1.36-macOS.zip" length="27636575" type="application/octet-stream" sparkle:edSignature="DEutH809j79HUqbfK0gb07pdU7Er2QpmebYp2i5elnRjAErexRuq8ozsvwYvdYWe+Bm76PMbyeRilaKj6kdLAg==" />
+    </item>
+    <item>
       <title>ErhuX 0.1.35</title>
       <pubDate>Mon, 21 Dec 2026 15:33:22 +0000</pubDate>
       <sparkle:version>36</sparkle:version>
