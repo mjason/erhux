@@ -45,6 +45,7 @@
 | `tunnel` | `port` | 校验放行策略后返回空 `Accept(18)`，随后该流切换为原始双向字节流直连远端 `127.0.0.1:<port>`（自动回退 `::1`）。 |
 | `tunnel_pool` | `port` | 首条控制流返回空 `Accept(18)` 后保持打开；客户端可在**同一 QUIC 连接**上打开最多 30 条额外双向流，每条流直接原始桥接到目标端口（支持 HMR/WS 零额外 TLS 握手）。 |
 | `watch` | `cwd`, 可选 `client` | 返回空 `Accept(18)` 后防抖推送 `Data(20)` JSON：`{"files":true,"git":false,"overflow":false,"paths":["src/main.rs"]}`。 |
+| `resolvePath` | `path`(原始点击路径，支持 `~/`、绝对/相对路径、`file://` 及 `:line` / `#L10-L20`), 可选 `cwd`, `client` | 校验路径并自动识别目标所属 Git 仓库根，返回 `{"root","path","dir","git","branch","line","endLine","inActiveWorkspace"}`，同时把该 `root` 登记为已打开项目根，允许跨仓库直接审阅。 |
 
 ### 2. 原生状态快照 `activity` 新增可选字段
 
@@ -87,12 +88,17 @@
   - `WebAwarenessKit.formatForTerminal(...)`（默认精简高信噪比格式，支持可选展开完整细节）。
 - `Sources/Review/WorkspaceWatchClient.swift`：连接服务端 `watch` 流，持续产出防抖后的 `WorkspaceWatchEvent` 供 `ReviewStore` 自动刷新。
 - `Sources/App/WorkspaceSplitLayout.swift`：宽屏可折叠左侧栏（`文件` / `更改` / `端口`）+ 中间 Shell + 右侧可拖动检视区的分栏容器骨架（窄屏自动退回现有切换模式）。
+- `Sources/Terminal/TerminalLinkResolver.swift`：统一解析终端中的 OSC 8 超链接与普通文本路径/URL（支持 CJK 宽字符列宽换算、`~/...`、跨仓库路径、`:line`/`#L10-L20`、`https://...` 外链与 `http://localhost:<port>/...` 远端本地端口自动分流）。
 
 ---
 
 ## 后续在 Xcode 中的接入清单（TODO）
 
-- [ ] **运行 `xcodegen generate`** 将新增 4 个 Swift 文件纳入 `ErhuX.xcodeproj` 并确认 macOS / iOS 双端编译通过。
+- [ ] **运行 `xcodegen generate`** 将新增 5 个 Swift 文件纳入 `ErhuX.xcodeproj` 并确认 macOS / iOS 双端编译通过。
+- [ ] **接入终端点击路径与网页链接（`session.pendingLink`）**：
+  - `.remotePath(raw, line, endLine)`：调用 `remote.resolvePath(raw)`，用返回的 `root` + `path` 在右侧检视区直接打开（支持跨仓库如 `~/dev/erhux/...`）并滚动高亮到 `line`；`.html` 自动走预览模式；
+  - `.localPort(port, path, _)`：自动拉起 `WorkspacePortTunnel(remotePort: port)` 并在右侧活网页打开 `http://127.0.0.1:<localPort><path>`；
+  - `.web(url)`：已在 `TerminalSession` 默认用系统浏览器打开，也可按需增加右键菜单选择「在 ErhuX 网页窗格打开」。
 - [ ] **改造 `WorkspaceView.swift` 接入 `WorkspaceSplitContainer`**：
   - 将工具栏单一 `</>` 按钮拆为：左侧栏开关（文件/更改/端口，**不隐藏终端**）+ 右侧检视区开关（代码/Diff/活网页，**宽屏并排显示**，支持拆出独立窗口）；
   - 拖动分割线时对 `SwiftTerm` 的 `Resize` 上报做 ~100ms 节流，避免频繁触发远端 Zellij 重绘；

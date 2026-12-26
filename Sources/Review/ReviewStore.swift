@@ -29,9 +29,25 @@ struct ReviewRemote: Sendable {
         var id: UInt16 { port }
     }
 
+    struct ResolvedPath: Decodable, Equatable, Sendable {
+        let root: String
+        let path: String
+        let dir: Bool
+        let git: Bool
+        let branch: String
+        let line: Int?
+        let endLine: Int?
+        let inActiveWorkspace: Bool
+    }
+
     func fetchPorts() async throws -> [DetectedPort] {
         let data = try await fetch("ports")
         return try JSONDecoder().decode([DetectedPort].self, from: data)
+    }
+
+    func resolvePath(_ rawPath: String) async throws -> ResolvedPath {
+        let data = try await fetch("resolvePath", rawPath)
+        return try JSONDecoder().decode(ResolvedPath.self, from: data)
     }
 
     func fetch(
@@ -165,6 +181,7 @@ final class ReviewStore {
         var canPorts: Bool?
         var canTunnel: Bool?
         var canWatch: Bool?
+        var canResolvePath: Bool?
 
         func absolutePath(for relativePath: String) -> String {
             root + (root.hasSuffix("/") ? "" : "/") + relativePath

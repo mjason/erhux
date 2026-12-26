@@ -83,6 +83,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     let terminal: MetalTerminalView
     var state = State.idle
     var reviewPath: String?
+    var pendingLink: TerminalLinkTarget?
     var reviewRemote: ReviewRemote? {
         connection?.reviewRemote(directory: nativeStatus?.activeDirectory ?? "", client: clientName)
     }
@@ -246,7 +247,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         WorkspaceTheme.configure(terminal)
         terminal.terminalDelegate = self
         terminal.onSPCKey = { [weak self] key in self?.handleSPCKey(key) ?? false }
-        terminal.watchFilePaths { [weak self] path in self?.reviewPath = path }
+        terminal.watchLinks { [weak self] target in self?.handleTerminalLink(target) }
         #if os(macOS)
         terminal.onPasteAttachment = { [weak self] pasteboard in self?.pasteAttachments(from: pasteboard) ?? false }
         terminal.onTabShortcut = { [weak self] in self?.selectTab(using: $0) ?? false }
@@ -752,7 +753,25 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     func bell(source: TerminalView) {}
     func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
-        if let url = URL(string:request.link),url.isFileURL {reviewPath = url.path}
+        if let target = TerminalLinkResolver.parseLink(request.link) {
+            handleTerminalLink(target)
+        }
+    }
+
+    private func handleTerminalLink(_ target: TerminalLinkTarget) {
+        pendingLink = target
+        switch target {
+        case .remotePath(let raw, _, _):
+            reviewPath = raw
+        case .web(let url):
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
+        case .localPort:
+            break
+        }
     }
 
     func clipboardCopy(source: TerminalView, content: Data) {

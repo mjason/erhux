@@ -247,6 +247,31 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertTrue(formatted.contains("Align with right edge"))
     }
 
+    func testTerminalLinkResolverHandlesTildePathsCJKLinesAndWebURLs() throws {
+        // CJK prefix + `~/...` path (matching terminal bullet lists)
+        let cjkLine = "  • 文件：~/dev/erhux/Sources/Transport/ErhuNativeStatus.swift:42（解码）"
+        // Display columns: "  • " (4) + "文件：" (6) = col 10 starts `~`
+        let hit = TerminalLinkResolver.hitTest(line: cjkLine, column: 15)
+        XCTAssertEqual(hit, .remotePath(raw: "~/dev/erhux/Sources/Transport/ErhuNativeStatus.swift", line: 42, endLine: nil))
+
+        // OSC 8 file URL with line range
+        let fileTarget = TerminalLinkResolver.parseLink("file:///home/mj/dev/erhux/Sources/App.swift#L10-L20")
+        XCTAssertEqual(fileTarget, .remotePath(raw: "/home/mj/dev/erhux/Sources/App.swift", line: 10, endLine: 20))
+
+        // Remote localhost URL routes to localPort tunnel
+        let localTarget = TerminalLinkResolver.hitTest(line: "  ➜ Local: http://localhost:5173/dashboard?tab=1", column: 20)
+        if case .localPort(let port, let path, _) = localTarget {
+            XCTAssertEqual(port, 5173)
+            XCTAssertEqual(path, "/dashboard?tab=1")
+        } else {
+            XCTFail("Expected .localPort, got \(String(describing: localTarget))")
+        }
+
+        // External web URL
+        let webTarget = TerminalLinkResolver.hitTest(line: "See https://github.com/mjason/erhux.", column: 10)
+        XCTAssertEqual(webTarget, .web(URL(string: "https://github.com/mjason/erhux")!))
+    }
+
     func testNativeStatusUpdatesProcessNamesWithoutRenamingTabs() throws {
         var assembler = NativeStatusSnapshot.Assembler()
         let launched = Data(#"{"epoch":"1","revision":"1","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"1","tabs":[{"id":"1","title":"Tab #8","processName":"codex"},{"id":"2","title":"编辑","processName":"nvim"},{"id":"3","title":""}]}"#.utf8)
