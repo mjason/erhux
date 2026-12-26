@@ -15,17 +15,34 @@ struct ReviewRemote: Sendable {
         let port: UInt16
         let dir: Bool?
         let destination: String?
+        let overwrite: Bool?
+    }
+
+    struct DetectedPort: Decodable, Equatable, Identifiable, Sendable {
+        let port: UInt16
+        let pid: UInt32?
+        let process: String?
+        let cwd: String?
+        let inWorkspace: Bool
+        let allowed: Bool
+
+        var id: UInt16 { port }
+    }
+
+    func fetchPorts() async throws -> [DetectedPort] {
+        let data = try await fetch("ports")
+        return try JSONDecoder().decode([DetectedPort].self, from: data)
     }
 
     func fetch(
         _ op: String, _ path: String = "", base: String = "HEAD",
         port: UInt16 = 0, previous: String = "", original: Data = Data(), replacement: Data = Data(),
-        dir: Bool? = nil, destination: String? = nil
+        dir: Bool? = nil, destination: String? = nil, overwrite: Bool? = nil
     ) async throws -> Data {
         guard #available(macOS 26, iOS 26, *) else { throw ErhuError.server(String(localized: "Code review requires macOS 26 or iOS 26 or later.")) }
         let request = Request(
             client: client, op: op, cwd: root, path: path, base: base, previous: previous, original: original.count,
-            port: port, dir: dir, destination: destination)
+            port: port, dir: dir, destination: destination, overwrite: overwrite)
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try Task.checkCancellation()
@@ -143,6 +160,11 @@ final class ReviewStore {
         let git: Bool
         var canDelete: Bool?
         var canManageFiles: Bool?
+        var canTransfer: Bool?
+        var canPreview: Bool?
+        var canPorts: Bool?
+        var canTunnel: Bool?
+        var canWatch: Bool?
 
         func absolutePath(for relativePath: String) -> String {
             root + (root.hasSuffix("/") ? "" : "/") + relativePath

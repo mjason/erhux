@@ -212,9 +212,39 @@ final class ErhuProtocolTests: XCTestCase {
         XCTAssertEqual(tabs[0].activity?.state, .working)
         XCTAssertEqual(tabs[0].activity?.app, "Codex")
         XCTAssertEqual(tabs[0].activity?.progress, 45)
+        XCTAssertNil(tabs[0].activity?.kind)
+        XCTAssertNil(tabs[0].activity?.message)
         XCTAssertNil(tabs[1].activity)
         XCTAssertNil(tabs[2].activity?.state)
         XCTAssertNil(tabs[2].activity?.progress)
+    }
+
+    func testActivityBlockedKindAndWebAwarenessFormatting() throws {
+        var assembler = NativeStatusSnapshot.Assembler()
+        let payload = Data(#"{"epoch":"1","revision":"2","part":0,"parts":1,"session":"main","barRow":null,"activeTabId":"1","tabs":[{"id":"1","title":"Agent","activity":{"state":"blocked","app":"claude","kind":"permission","message":"approve Write: src/main.rs"}}]}"#.utf8)
+        let snapshot = try XCTUnwrap(assembler.append(payload))
+        XCTAssertEqual(snapshot.tabs[0].activity?.state, .blocked)
+        XCTAssertEqual(snapshot.tabs[0].activity?.kind, .permission)
+        XCTAssertEqual(snapshot.tabs[0].activity?.message, "approve Write: src/main.rs")
+
+        let portJSON = Data(#"[{"port":5173,"pid":42,"process":"node","cwd":"/app","inWorkspace":true,"allowed":true}]"#.utf8)
+        let ports = try JSONDecoder().decode([ReviewRemote.DetectedPort].self, from: portJSON)
+        XCTAssertEqual(ports.first?.port, 5173)
+        XCTAssertEqual(ports.first?.inWorkspace, true)
+
+        let watchJSON = Data(#"{"files":true,"git":true,"overflow":false,"paths":["src/App.tsx"]}"#.utf8)
+        let watch = try JSONDecoder().decode(WorkspaceWatchEvent.self, from: watchJSON)
+        XCTAssertTrue(watch.files)
+        XCTAssertEqual(watch.paths, ["src/App.tsx"])
+
+        let note = WebDesignAnnotation(
+            url: "http://127.0.0.1:5173/", label: "button", selector: "button.primary",
+            textSnippet: "Submit", sourceHint: "src/App.tsx:42", note: "Align with right edge"
+        )
+        let formatted = WebAwarenessKit.formatForTerminal(annotations: [note])
+        XCTAssertTrue(formatted.contains("button.primary"))
+        XCTAssertTrue(formatted.contains("src/App.tsx:42"))
+        XCTAssertTrue(formatted.contains("Align with right edge"))
     }
 
     func testNativeStatusUpdatesProcessNamesWithoutRenamingTabs() throws {

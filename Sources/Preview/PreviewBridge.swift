@@ -20,11 +20,41 @@ enum PreviewBridge {
         let size: UInt64
     }
 
+    private struct WorkspacePreviewAck: Decodable {
+        let entry: Data
+    }
+
+    /// Client-initiated static site preview directly from the workspace (replaces running `erhu-wv` in the shell).
+    static func runWorkspace(
+        path: String, remote: ReviewRemote, ready: (PreviewPage) -> Void
+    ) async throws {
+        let tunnel = remote.profile.makeTunnel()
+        defer { withExtendedLifetime(tunnel) {} }
+        let stream = try await ErhuOperationStream(tunnel.openStream())
+        let req = ReviewRemote.Request(
+            client: remote.client, op: "preview", cwd: remote.root, path: path, base: "HEAD",
+            previous: "", original: 0, port: 0, dir: nil, destination: nil, overwrite: nil)
+        let header = try JSONEncoder().encode(req)
+        try await stream.send(.workspace, remote.token + header)
+        let ack = try await stream.next()
+        guard ack.kind == .accept else { throw ErhuError.unexpectedFrame }
+        let entry = try JSONDecoder().decode(WorkspacePreviewAck.self, from: ack.payload).entry
+        try await serveLoop(entry: entry, stream: stream, sendAccept: false, ready: ready)
+    }
+
     static func run(entry: Data, stream: ErhuOperationStream, ready: (PreviewPage) -> Void) async throws {
+        try await serveLoop(entry: entry, stream: stream, sendAccept: true, ready: ready)
+    }
+
+    private static func serveLoop(
+        entry: Data, stream: ErhuOperationStream, sendAccept: Bool, ready: (PreviewPage) -> Void
+    ) async throws {
         let server = try LocalPreviewHTTP()
         defer { server.stop() }
         let page = try await server.start(entry: entry)
-        try await stream.send(.accept)
+        if sendAccept {
+            try await stream.send(.accept)
+        }
         ready(page)
 
         var requests = server.requests.makeAsyncIterator()

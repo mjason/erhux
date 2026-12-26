@@ -70,11 +70,17 @@ struct NativeStatusSnapshot: Equatable, Sendable {
             case working, blocked, done, error
         }
 
+        enum BlockedKind: String, Sendable {
+            case permission, question, auth
+        }
+
         let state: State?
         let app: String?
         let progress: Int?
+        let kind: BlockedKind?
+        let message: String?
 
-        private enum CodingKeys: String, CodingKey { case state, app, progress }
+        private enum CodingKeys: String, CodingKey { case state, app, progress, kind, message }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -83,6 +89,9 @@ struct NativeStatusSnapshot: Equatable, Sendable {
                 .flatMap { NativeStatusSnapshot.displayText($0, limit: 32) }
             let percent = try fields.decodeIfPresent(Int.self, forKey: .progress)
             progress = percent.flatMap { (0...100).contains($0) ? $0 : nil }
+            kind = try fields.decodeIfPresent(String.self, forKey: .kind).flatMap(BlockedKind.init(rawValue:))
+            message = try fields.decodeIfPresent(String.self, forKey: .message)
+                .flatMap { NativeStatusSnapshot.displayText($0, limit: 160) }
         }
     }
 

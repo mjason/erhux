@@ -53,6 +53,58 @@ enum FileTransfer {
 
     static func download(_ name: Data, into folder: URL, from stream: ErhuOperationStream,
                          progress: Progress) async throws {
+        try await download(name, into: folder, from: stream, sendAccept: true, sendDone: true, progress: progress)
+    }
+
+    /// Client-initiated download directly from the active workspace (replaces running `erhu-get` in the shell).
+    static func downloadWorkspace(
+        path: String, into folder: URL, remote: ReviewRemote, progress: Progress
+    ) async throws {
+        let leaf = (path as NSString).lastPathComponent
+        let nameData = Data(leaf.utf8)
+        try TransferPath.validateName(nameData)
+        let tunnel = remote.profile.makeTunnel()
+        defer { withExtendedLifetime(tunnel) {} }
+        let stream = try await ErhuOperationStream(tunnel.openStream())
+        let req = ReviewRemote.Request(
+            client: remote.client, op: "download", cwd: remote.root, path: path, base: "HEAD",
+            previous: "", original: 0, port: 0, dir: nil, destination: nil, overwrite: nil)
+        let header = try JSONEncoder().encode(req)
+        try await stream.send(.workspace, remote.token + header, finish: true)
+        try await download(nameData, into: folder, from: stream, sendAccept: false, sendDone: false, progress: progress)
+    }
+
+    /// Client-initiated upload directly into a workspace directory (replaces running `erhu-put` in the shell).
+    static func uploadWorkspace(
+        item: URL, intoDirectory directory: String, overwrite: Bool = false, remote: ReviewRemote,
+        progress: Progress
+    ) async throws {
+        let scoped = item.startAccessingSecurityScopedResource()
+        defer { if scoped { item.stopAccessingSecurityScopedResource() } }
+        let rawPath = try TransferPath.bytes(of: item)
+        guard let leafBytes = rawPath.split(separator: 47).last else { throw CocoaError(.fileReadInvalidFileName) }
+        let leafData = Data(leafBytes)
+        try TransferPath.validateName(leafData)
+        guard let leafName = String(data: leafData, encoding: .utf8) else { throw CocoaError(.fileReadInvalidFileName) }
+
+        let tunnel = remote.profile.makeTunnel()
+        defer { withExtendedLifetime(tunnel) {} }
+        let stream = try await ErhuOperationStream(tunnel.openStream())
+        let req = ReviewRemote.Request(
+            client: remote.client, op: "upload", cwd: remote.root, path: directory, base: "HEAD",
+            previous: "", original: 0, port: 0, dir: nil, destination: leafName, overwrite: overwrite)
+        let header = try JSONEncoder().encode(req)
+        try await stream.send(.workspace, remote.token + header)
+        let ack = try await stream.next()
+        guard ack.kind == .accept, ack.payload.isEmpty else { throw ErhuError.unexpectedFrame }
+        try await uploadEntry(in: AT_FDCWD, name: rawPath, relative: Data(), to: stream, progress: progress)
+        try await stream.send(.done, finish: true)
+        let reply = try await stream.next()
+        guard reply.kind == .done, reply.payload.isEmpty else { throw ErhuError.unexpectedFrame }
+    }
+
+    private static func download(_ name: Data, into folder: URL, from stream: ErhuOperationStream,
+                                 sendAccept: Bool, sendDone: Bool, progress: Progress) async throws {
         try TransferPath.validateName(name)
         let scoped = folder.startAccessingSecurityScopedResource()
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
@@ -71,7 +123,9 @@ enum FileTransfer {
 
         let root = try TransferPath.bytes(of: stage.appendingPathComponent("payload"))
         var seen: [Data: Entry.Kind] = [:]
-        try await stream.send(.accept)
+        if sendAccept {
+            try await stream.send(.accept)
+        }
         while true {
             try Task.checkCancellation()
             let frame = try await stream.next()
@@ -111,7 +165,9 @@ enum FileTransfer {
         try TransferPath.checked(TransferPath.withCString(root) { from in
             TransferPath.withCString(destination) { renameatx_np(AT_FDCWD, from, AT_FDCWD, $0, UInt32(RENAME_EXCL)) }
         })
-        try await stream.send(.done, finish: true)
+        if sendDone {
+            try await stream.send(.done, finish: true)
+        }
     }
 
     private static func receiveFile(_ path: Data, size: UInt64, display: String, from stream: ErhuOperationStream,

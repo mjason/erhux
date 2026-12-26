@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 struct OperationOffer: Decodable, Sendable {
-    enum Action: String, Decodable, Sendable { case get, put, preview }
+    enum Action: String, Decodable, Sendable { case get, put, preview, web }
     let action: Action
     let name: Data
 

@@ -26,6 +26,7 @@ struct OperationSheet: View {
         case .get: String(localized: "Download File")
         case .put: String(localized: "Upload File")
         case .preview: String(localized: "Web Preview")
+        case .web: String(localized: "Web Inspection")
         }
     }
 
@@ -34,6 +35,7 @@ struct OperationSheet: View {
         case .get: "arrow.down.circle"
         case .put: "arrow.up.circle"
         case .preview: "safari"
+        case .web: "sparkles.rectangle.stack"
         }
     }
 
@@ -138,6 +140,7 @@ struct OperationSheet: View {
         case .get: String(localized: "Choose Destination Folder")
         case .put: String(localized: "Choose a File or Folder")
         case .preview: String(localized: "Open Preview")
+        case .web: String(localized: "Allow")
         }
     }
 
