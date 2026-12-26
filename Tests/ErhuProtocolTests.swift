@@ -267,9 +267,15 @@ final class ErhuProtocolTests: XCTestCase {
             XCTFail("Expected .localPort, got \(String(describing: localTarget))")
         }
 
-        // External web URL
+        // External web URL & balanced parentheses
         let webTarget = TerminalLinkResolver.hitTest(line: "See https://github.com/mjason/erhux.", column: 10)
         XCTAssertEqual(webTarget, .web(URL(string: "https://github.com/mjason/erhux")!))
+        let wikiTarget = TerminalLinkResolver.hitTest(line: "(https://en.wikipedia.org/wiki/Rust_(programming_language))", column: 10)
+        XCTAssertEqual(wikiTarget, .web(URL(string: "https://en.wikipedia.org/wiki/Rust_(programming_language)")!))
+
+        // Unicode/Chinese directory path
+        let cnPath = TerminalLinkResolver.hitTest(line: "打开 ~/dev/日常/notes.md:12", column: 10)
+        XCTAssertEqual(cnPath, .remotePath(raw: "~/dev/日常/notes.md", line: 12, endLine: nil))
     }
 
     func testNativeStatusUpdatesProcessNamesWithoutRenamingTabs() throws {

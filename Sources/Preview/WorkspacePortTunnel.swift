@@ -34,12 +34,16 @@ final class WorkspacePortTunnel: @unchecked Sendable {
         guard ack.kind == .accept else {
             throw ErhuError.unexpectedFrame
         }
+        lock.lock()
         self.tunnel = quic
+        lock.unlock()
 
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
+        lock.lock()
         self.listener = listener
+        lock.unlock()
 
         let localPort: NWEndpoint.Port = try await withCheckedThrowingContinuation { continuation in
             listener.stateUpdateHandler = { [weak self] state in
@@ -68,14 +72,29 @@ final class WorkspacePortTunnel: @unchecked Sendable {
             listener.start(queue: queue)
         }
 
-        // Keep the control stream open for the lifetime of the tunnel pool.
-        controlTask = Task { [weak self] in
-            do {
-                _ = try await control.next()
-            } catch {
-                self?.stop()
+        // Keep the control stream open and send lightweight heartbeats before the 30s QUIC idle timeout.
+        let controlTask = Task { [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    do {
+                        _ = try await control.next()
+                    } catch {}
+                }
+                group.addTask {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(15))
+                        guard !Task.isCancelled else { return }
+                        if (try? await control.send(.data, Data([0]))) == nil { return }
+                    }
+                }
+                await group.next()
+                group.cancelAll()
             }
+            self?.stop()
         }
+        lock.lock()
+        self.controlTask = controlTask
+        lock.unlock()
 
         guard let url = URL(string: "http://127.0.0.1:\(localPort.rawValue)/") else {
             stop()
@@ -85,15 +104,17 @@ final class WorkspacePortTunnel: @unchecked Sendable {
     }
 
     func stop() {
-        controlTask?.cancel()
+        lock.lock()
+        let control = controlTask
         controlTask = nil
-        listener?.cancel()
+        let activeListener = listener
         listener = nil
         tunnel = nil
-        lock.lock()
-        let tasks = activeTasks.values
+        let tasks = Array(activeTasks.values)
         activeTasks.removeAll()
         lock.unlock()
+        control?.cancel()
+        activeListener?.cancel()
         tasks.forEach { $0.cancel() }
     }
 
@@ -102,7 +123,10 @@ final class WorkspacePortTunnel: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        guard let quic = tunnel else {
+        lock.lock()
+        let quic = tunnel
+        lock.unlock()
+        guard let quic else {
             connection.cancel()
             return
         }

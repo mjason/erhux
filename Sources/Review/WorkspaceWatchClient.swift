@@ -27,6 +27,16 @@ enum WorkspaceWatchClient {
         let ack = try await stream.next()
         guard ack.kind == .accept else { throw ErhuError.unexpectedFrame }
 
+        // Keep the idle watch connection alive past the server's 30s QUIC idle timeout.
+        let heartbeat = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled else { return }
+                if (try? await stream.send(.data, Data([0]))) == nil { return }
+            }
+        }
+        defer { heartbeat.cancel() }
+
         while !Task.isCancelled {
             let frame = try await stream.next()
             switch frame.kind {

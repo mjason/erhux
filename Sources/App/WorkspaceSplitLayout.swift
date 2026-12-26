@@ -33,6 +33,8 @@ struct WorkspaceSplitContainer<Sidebar: View, Terminal: View, Inspector: View>: 
     @Binding var showInspector: Bool
     @Binding var sidebarWidth: CGFloat
     @Binding var inspectorRatio: CGFloat
+    @State private var dragStartSidebarWidth: CGFloat?
+    @State private var dragStartInspectorWidth: CGFloat?
 
     let minSplitWidth: CGFloat
     @ViewBuilder let sidebar: () -> Sidebar
@@ -63,31 +65,43 @@ struct WorkspaceSplitContainer<Sidebar: View, Terminal: View, Inspector: View>: 
         GeometryReader { geo in
             let canSplit = geo.size.width >= minSplitWidth
             if canSplit {
+                let clampedSidebar = min(max(sidebarWidth, 200), 380)
+                let remaining = geo.size.width - (showSidebar ? clampedSidebar + 1 : 0)
+                let clampedInspector = min(max(remaining * inspectorRatio, 320), remaining * 0.65)
                 HStack(spacing: 0) {
                     if showSidebar {
                         sidebar()
-                            .frame(width: min(max(sidebarWidth, 200), 380))
-                        splitHandle { delta in
-                            sidebarWidth = min(max(sidebarWidth + delta, 200), 380)
-                        }
+                            .frame(width: clampedSidebar)
+                        splitHandle(
+                            onChanged: { translation in
+                                let base = dragStartSidebarWidth ?? clampedSidebar
+                                if dragStartSidebarWidth == nil { dragStartSidebarWidth = base }
+                                sidebarWidth = min(max(base + translation, 200), 380)
+                            },
+                            onEnded: { dragStartSidebarWidth = nil }
+                        )
                     }
 
-                    let remaining = geo.size.width - (showSidebar ? min(max(sidebarWidth, 200), 380) + 1 : 0)
                     terminal()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     if showInspector {
-                        let inspectorWidth = min(max(remaining * inspectorRatio, 320), remaining * 0.65)
-                        splitHandle { delta in
-                            guard remaining > 0 else { return }
-                            let next = (inspectorWidth - delta) / remaining
-                            inspectorRatio = min(max(next, 0.28), 0.65)
-                        }
+                        splitHandle(
+                            onChanged: { translation in
+                                guard remaining > 0 else { return }
+                                let base = dragStartInspectorWidth ?? clampedInspector
+                                if dragStartInspectorWidth == nil { dragStartInspectorWidth = base }
+                                let next = (base - translation) / remaining
+                                inspectorRatio = min(max(next, 0.28), 0.65)
+                            },
+                            onEnded: { dragStartInspectorWidth = nil }
+                        )
                         inspector()
-                            .frame(width: inspectorWidth)
+                            .frame(width: clampedInspector)
                             .frame(maxHeight: .infinity)
                     }
                 }
+                .coordinateSpace(name: "workspaceSplit")
             } else {
                 ZStack(alignment: .leading) {
                     if showInspector {
@@ -110,7 +124,10 @@ struct WorkspaceSplitContainer<Sidebar: View, Terminal: View, Inspector: View>: 
         }
     }
 
-    private func splitHandle(onDelta: @escaping (CGFloat) -> Void) -> some View {
+    private func splitHandle(
+        onChanged: @escaping (CGFloat) -> Void,
+        onEnded: @escaping () -> Void
+    ) -> some View {
         Rectangle()
             .fill(Color.white.opacity(0.10))
             .frame(width: 1)
@@ -119,8 +136,9 @@ struct WorkspaceSplitContainer<Sidebar: View, Terminal: View, Inspector: View>: 
                     .frame(width: 9)
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 1)
-                            .onChanged { value in onDelta(value.translation.width) }
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("workspaceSplit"))
+                            .onChanged { value in onChanged(value.translation.width) }
+                            .onEnded { _ in onEnded() }
                     )
             )
     }

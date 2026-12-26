@@ -81,9 +81,14 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     let id = UUID()
     let name: String
     let terminal: MetalTerminalView
+    struct PendingLink: Identifiable, Equatable {
+        let id = UUID()
+        let target: TerminalLinkTarget
+    }
+
     var state = State.idle
     var reviewPath: String?
-    var pendingLink: TerminalLinkTarget?
+    var pendingLink: PendingLink?
     var reviewRemote: ReviewRemote? {
         connection?.reviewRemote(directory: nativeStatus?.activeDirectory ?? "", client: clientName)
     }
@@ -759,7 +764,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     private func handleTerminalLink(_ target: TerminalLinkTarget) {
-        pendingLink = target
+        pendingLink = PendingLink(target: target)
         switch target {
         case .remotePath(let raw, _, _):
             reviewPath = raw

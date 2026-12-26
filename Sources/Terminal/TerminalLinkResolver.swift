@@ -19,7 +19,7 @@ enum TerminalLinkResolver {
     )
 
     private static let pathRegex = try! NSRegularExpression(
-        pattern: #"(?<![\w:/])(?:(?:~/|\.\.?/|/|[A-Za-z0-9._-]+/)[A-Za-z0-9._/\-~+]+\.[A-Za-z0-9]{1,12}|[A-Za-z0-9._-]+\.(?:swift|rs|py|js|jsx|ts|tsx|md|html?|css|json|toml|go|c|cpp|h|java|rb|sh|ya?ml|txt|png|jpe?g|pdf))(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w/])"#,
+        pattern: #"(?<![\w:/])(?:(?:~/|\.\.?/|/|[\p{L}\p{N}._-]+/)[\p{L}\p{N}._/\-~+]+\.[A-Za-z0-9]{1,12}|[\p{L}\p{N}._-]+\.(?:swift|rs|py|js|jsx|ts|tsx|md|html?|css|json|toml|go|c|cpp|h|java|rb|sh|ya?ml|txt|png|jpe?g|pdf))(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w/])"#,
         options: [.caseInsensitive]
     )
 
@@ -164,8 +164,18 @@ enum TerminalLinkResolver {
 
     private static func trimTrailingPunctuation(_ text: String) -> String {
         var out = text
-        while let last = out.last, ".,;:!?)]}。，；：！？）】》".contains(last) {
-            out.removeLast()
+        while let last = out.last {
+            if ".,;:!?。，；：！？）】》".contains(last) {
+                out.removeLast()
+            } else if last == ")" && out.filter({ $0 == ")" }).count > out.filter({ $0 == "(" }).count {
+                out.removeLast()
+            } else if last == "]" && out.filter({ $0 == "]" }).count > out.filter({ $0 == "[" }).count {
+                out.removeLast()
+            } else if last == "}" && out.filter({ $0 == "}" }).count > out.filter({ $0 == "{" }).count {
+                out.removeLast()
+            } else {
+                break
+            }
         }
         return out
     }
