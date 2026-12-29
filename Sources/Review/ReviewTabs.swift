@@ -41,14 +41,16 @@ struct ReviewTabs: View {
                                 Button(store.pinned.contains(tab) ? "Unpin Tab" : "Pin Tab",
                                        systemImage: store.pinned.contains(tab) ? "pin.slash" : "pin") { store.togglePin(tab) }
                                 if let index = store.tabs.firstIndex(of: tab) {
-                                    if index > 0 {
+                                    if index > 0, store.pinned.contains(tab) == store.pinned.contains(store.tabs[index - 1]) {
+                                        let anchor = store.tabs[index - 1]
                                         Button("Move Left", systemImage: "arrow.left") {
-                                            store.move(tab, relativeTo: store.tabs[index - 1], after: false)
+                                            store.move(tab, relativeTo: anchor, after: false)
                                         }
                                     }
-                                    if index + 1 < store.tabs.count {
+                                    if index + 1 < store.tabs.count, store.pinned.contains(tab) == store.pinned.contains(store.tabs[index + 1]) {
+                                        let anchor = store.tabs[index + 1]
                                         Button("Move Right", systemImage: "arrow.right") {
-                                            store.move(tab, relativeTo: store.tabs[index + 1], after: true)
+                                            store.move(tab, relativeTo: anchor, after: true)
                                         }
                                     }
                                 }
@@ -93,6 +95,9 @@ struct ReviewTabs: View {
                     withAnimation(old == nil || reduceMotion ? nil : .easeOut(duration: 0.15)) {
                         proxy.scrollTo(tab)
                     }
+                }
+                .onChange(of: store.tabs) { _, _ in
+                    if let tab = store.currentTab { proxy.scrollTo(tab) }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
                 .task(id: viewportWidth) {

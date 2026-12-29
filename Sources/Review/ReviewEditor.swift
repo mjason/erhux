@@ -20,7 +20,17 @@ import SwiftUI
     }
     typealias CodeView = NSView
 #else
-    typealias CodeTextView = UITextView
+    final class CodeTextView: UITextView {
+        // The editor contains code, never attachments. Expose the text without
+        // forcing accessibility to convert every syntax token into an AX run.
+        override var accessibilityAttributedValue: NSAttributedString? {
+            get {
+                guard !isEditable else { return super.accessibilityAttributedValue }
+                return NSAttributedString(string: text ?? "")
+            }
+            set { super.accessibilityAttributedValue = newValue }
+        }
+    }
     typealias CodeView = UIView
 #endif
 
@@ -165,6 +175,7 @@ final class ReviewGutter: CodeView {
 final class ReviewPane: CodeView {
     let editor = CodeTextView(usingTextLayoutManager: true)
     let gutter = ReviewGutter()
+    private var pendingJump: NSRange?
     #if os(macOS)
         let scroll = NSScrollView()
     #endif
@@ -247,6 +258,8 @@ final class ReviewPane: CodeView {
             editor.smartInsertDeleteType = .no
             editor.spellCheckingType = .no
             editor.keyboardDismissMode = .interactive
+            // Present one navigable document, including for long read-only files.
+            editor.isAccessibilityElement = true
             addSubview(editor)
             let tap = UITapGestureRecognizer(target: self, action: #selector(markLine(_:)))
             tap.cancelsTouchesInView = false
@@ -285,6 +298,7 @@ final class ReviewPane: CodeView {
         #else
             editor.frame = frame
         #endif
+        applyJumpIfReady()
         gutter.refresh()
     }
 
@@ -314,16 +328,71 @@ final class ReviewPane: CodeView {
         gutter.refresh()
     }
 
-    func select(_ range: NSRange) {
+    // Representables may receive their first navigation request before the
+    // editor has a viewport. Scrolling then places the next line at the top.
+    func jump(to range: NSRange) {
+        pendingJump = range
+        applyJumpIfReady()
+    }
+
+    private func applyJumpIfReady() {
+        guard let range = pendingJump else { return }
+        #if os(macOS)
+            guard !scroll.bounds.isEmpty else { return }
+        #else
+            guard !editor.bounds.isEmpty else { return }
+        #endif
+        pendingJump = nil
+        guard NSMaxRange(range) <= (storage?.length ?? 0) else { return }
+        select(range, revealStart: true)
+    }
+
+    func select(_ range: NSRange, revealStart: Bool = false) {
         if !editor.isEditable { gutter.highlightedOffset = range.location }
         #if os(macOS)
             editor.setSelectedRange(range)
         #else
             editor.selectedRange = range
         #endif
-        editor.scrollRangeToVisible(range)
+        // A whole-line selection includes the newline. Reveal its start, not
+        // the trailing insertion point (possibly in the next paragraph).
+        let target = revealStart ? NSRange(location: range.location, length: min(1, range.length)) : range
+        #if os(iOS)
+            if revealStart { reveal(target) } else { editor.scrollRangeToVisible(range) }
+        #else
+            editor.scrollRangeToVisible(target)
+        #endif
         gutter.refresh()
     }
+
+    #if os(iOS)
+        private func reveal(_ target: NSRange) {
+            guard let layout = editor.textLayoutManager, let content = layout.textContentManager,
+                let location = content.location(content.documentRange.location, offsetBy: target.location),
+                let position = editor.position(from: editor.beginningOfDocument, offset: target.location)
+            else {
+                editor.scrollRangeToVisible(target)
+                return
+            }
+            editor.layoutIfNeeded()
+            // Offscreen fragment heights are estimates. Anchor TextKit at the
+            // requested character before measuring, without laying out the whole file.
+            let viewport = layout.textViewportLayoutController
+            if viewport.viewportRange?.contains(location) != true {
+                let anchor = viewport.relocateViewport(to: location)
+                editor.setContentOffset(CGPoint(x: 0, y: max(0, anchor)), animated: false)
+                editor.layoutIfNeeded()
+            }
+            let rect = editor.caretRect(for: position)
+            let height = editor.bounds.height
+            let margin = min(56, height / 4)
+            if rect.minY < editor.bounds.minY + margin || rect.maxY > editor.bounds.maxY - margin {
+                let bottom = max(0, editor.contentSize.height - height)
+                let y = min(bottom, max(0, rect.midY - height * 0.4))
+                editor.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            }
+        }
+    #endif
 }
 
 @MainActor
@@ -502,7 +571,7 @@ struct ReviewEditor {
         }
         if c.lastJump != jumpID, let jump, NSMaxRange(jump) <= (pane.storage?.length ?? 0) {
             c.lastJump = jumpID
-            pane.select(jump)
+            pane.jump(to: jump)
         }
     }
 }

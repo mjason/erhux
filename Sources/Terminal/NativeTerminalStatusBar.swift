@@ -76,7 +76,10 @@ struct NativeTerminalStatusBar: View {
                                     }, dropped: { after in
                                         guard let drag = TabMovement.terminalDrag,
                                               drag.owner == session.connectionID, drag.epoch == snapshot.version.epoch,
-                                              drag.id != tab.id else { return false }
+                                              drag.id != tab.id,
+                                              snapshot.tabs.contains(where: { $0.id == drag.id }),
+                                              session.tabStyles.style(snapshot, drag.id).pinned == session.tabStyles.style(snapshot, tab.id).pinned
+                                        else { return false }
                                         TabMovement.terminalDrag = nil
                                         change(drag.id, .move(anchor: tab.id, after: after))
                                         return true
@@ -92,7 +95,7 @@ struct NativeTerminalStatusBar: View {
                 .onChange(of: snapshot.activeTabID, initial: true) { _, id in
                     if let id { proxy.scrollTo(id) }
                 }
-                .onChange(of: snapshot.version.epoch) { _, _ in
+                .onChange(of: snapshot.tabs.map(\.id)) { _, _ in
                     if let id = snapshot.activeTabID { proxy.scrollTo(id) }
                 }
             }
@@ -167,6 +170,8 @@ struct NativeTerminalStatusBar: View {
         let title = snapshot.tabTitle(at: index)
         let selected = snapshot.activeTabID == tab.id
         let selecting = session.selectingTabID == tab.id
+        let partner = session.splitPartner?.keyboardTabStatus
+        let inOtherPane = !selected && partner?.session == snapshot.session && partner?.activeTabID == tab.id
         let activity = tab.activity
         let subtitle = tab.processName == title ? nil : tab.processName
         let description = [subtitle, tab.cwd, activity?.description].compactMap { $0 }.joined(separator: " · ")
@@ -178,7 +183,10 @@ struct NativeTerminalStatusBar: View {
                     .monospacedDigit()
                     .foregroundStyle(selected ? WorkspaceTheme.accent : WorkspaceTheme.secondary)
                 let style = session.tabStyles.style(snapshot, tab.id)
-                if let symbol = style.icon ?? (style.pinned ? "pin.fill" : nil) {
+                if inOtherPane {
+                    Image(systemName: "rectangle.split.2x1.fill").foregroundStyle(WorkspaceTheme.accent)
+                        .accessibilityLabel("Other Pane")
+                } else if let symbol = style.icon ?? (style.pinned ? "pin.fill" : nil) {
                     Image(systemName: symbol).foregroundStyle(style.tint)
                 } else {
                     TerminalStatusIcon(icon: TerminalProcessIcon(processName: tab.processName))
@@ -243,12 +251,12 @@ struct NativeTerminalStatusBar: View {
                 }
             }
             if snapshot.canMoveTab {
-                if index > 0 {
+                if index > 0, styles.style(snapshot, snapshot.tabs[index - 1].id).pinned == style.pinned {
                     Button("Move Left", systemImage: "arrow.left") {
                         change(tab.id, .move(anchor: snapshot.tabs[index - 1].id, after: false))
                     }
                 }
-                if index + 1 < snapshot.tabs.count {
+                if index + 1 < snapshot.tabs.count, styles.style(snapshot, snapshot.tabs[index + 1].id).pinned == style.pinned {
                     Button("Move Right", systemImage: "arrow.right") {
                         change(tab.id, .move(anchor: snapshot.tabs[index + 1].id, after: true))
                     }

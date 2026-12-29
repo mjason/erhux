@@ -10,8 +10,26 @@ import SwiftUI
     var waiting: UInt64?
     var failure: String?
 
+    struct Layout {
+        let stacked: Bool
+        let length, first, minimum: CGFloat
+
+        init(size: CGSize, stacked preferred: Bool, ratio: CGFloat) {
+            stacked = preferred || size.width < 640
+            length = max(1, (stacked ? size.height : size.width) - 1)
+            minimum = min(stacked ? 148 : 276, length * 0.5)
+            // Clamp only for this frame. A temporary drawer or keyboard must not erase the chosen ratio.
+            first = max(minimum, min(length - minimum, (length * ratio).rounded()))
+        }
+
+        func ratio(after delta: CGFloat) -> CGFloat {
+            max(minimum, min(length - minimum, first + delta)) / length
+        }
+    }
+
     func close() {
         if let primarySession, let second {
+            returnKeyboard(from: second, to: primarySession)
             second.followUps.pause()
             for item in second.followUps.items { primarySession.followUps.append(item.text, to: item.target) }
         }
@@ -43,7 +61,7 @@ import SwiftUI
             attached(second)
             return
         }
-        let terminal = TerminalSession(name: state.session)
+        let terminal = TerminalSession(name: state.session, tabStyles: primary.tabStyles)
         second = terminal
         primary.splitPartner = terminal
         terminal.splitPartner = primary
@@ -53,6 +71,7 @@ import SwiftUI
     func attached(_ session: TerminalSession) {
         guard second === session, let state = session.nativeStatus, let target = waiting else { return }
         guard state.session == session.name, state.tabs.contains(where: { $0.id == target }) else {
+            waiting = nil
             failure = String(localized: "Task no longer available")
             return
         }
@@ -69,11 +88,27 @@ import SwiftUI
 
     func focus(_ other: Bool, primary: TerminalSession) {
         if focusedSecond != other {
+            if let second {
+                returnKeyboard(from: focusedSecond ? second : primary, to: other ? second : primary)
+            }
             primary.followUps.pause()
             second?.followUps.pause()
             focusedSecond = other && second != nil
         }
     }
+    // Keep physical keystrokes on the visible pane, without taking focus
+    // away from a sheet, the editor or a dismissed on-screen keyboard.
+    private func returnKeyboard(from old: TerminalSession, to new: TerminalSession) {
+        guard old !== new else { return }
+        #if os(macOS)
+            if let window = old.terminal.window, window.firstResponder === old.terminal {
+                window.makeFirstResponder(new.terminal)
+            }
+        #else
+            if old.terminal.isFirstResponder { _ = new.terminal.becomeFirstResponder() }
+        #endif
+    }
+
     static func resize(_ session: TerminalSession, to value: CGFloat) {
         let font = session.terminal.font
         let size = max(9, min(32, value))
@@ -94,32 +129,40 @@ struct TerminalPairView<Primary: View, Secondary: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let stack = pair.stacked || size.width < 640
+            let layout = TerminalPair.Layout(size: size, stacked: pair.stacked, ratio: pair.ratio)
+            let stack = layout.stacked
             let split = pair.second != nil && !pair.maximized
-            let length = max(1, (stack ? size.height : size.width) - 1)
-            let top = (length * pair.ratio).rounded()
+            let length = layout.length
+            let top = layout.first
             let firstSize =
-                split
+                split || (pair.maximized && pair.focusedSecond)
                 ? (stack ? CGSize(width: size.width, height: top) : CGSize(width: top, height: size.height)) : size
             let secondSize =
-                split
+                split || (pair.maximized && !pair.focusedSecond)
                 ? (stack
                     ? CGSize(width: size.width, height: length - top)
                     : CGSize(width: length - top, height: size.height)) : size
             ZStack(alignment: .topLeading) {
-                pane(primary, other: false, size: firstSize) { first() }
+                pane(primary, other: false, size: firstSize, canRotate: size.width >= 640) { first() }
                 if let secondary = pair.second {
-                    pane(secondary, other: true, size: secondSize) {
+                    pane(secondary, other: true, size: secondSize, canRotate: size.width >= 640) {
                         ZStack {
-                            other(secondary)
-                            if let error = pair.failure ?? secondary.tabSelectionError {
-                                Text(error).foregroundStyle(.orange).padding()
-                            } else if secondary.state.canConnect {
+                            other(secondary).disabled(pair.waiting != nil || pair.failure != nil)
+                            if secondary.state.canConnect {
                                 Button("Reconnect") {
                                     if let remote = primary.reviewRemote {
                                         secondary.connect(profile: remote.profile, token: remote.token)
                                     }
-                                }.buttonStyle(.bordered)
+                                }.workspaceButtonStyle()
+                            } else if let error = pair.failure ?? secondary.tabSelectionError {
+                                HStack {
+                                    Text(error).foregroundStyle(.orange)
+                                    Button("Dismiss", systemImage: "xmark") {
+                                        pair.waiting = nil
+                                        pair.failure = nil
+                                        secondary.tabSelectionError = nil
+                                    }.buttonStyle(WorkbenchIconStyle()).labelStyle(.iconOnly)
+                                }.padding(12).glassPanel(in: RoundedRectangle(cornerRadius: 16))
                             } else if pair.waiting != nil {
                                 ProgressView()
                             }
@@ -136,8 +179,7 @@ struct TerminalPairView<Primary: View, Secondary: View>: View {
                     }
                     if split {
                         WorkspaceDivider(vertical: !stack, reset: { pair.ratio = 0.5 }) { delta in
-                            let minFraction = min(0.48, (stack ? 148 : 276) / length)
-                            pair.ratio = min(1 - minFraction, max(minFraction, (top + delta) / length))
+                            pair.ratio = layout.ratio(after: delta)
                         }.frame(width: stack ? size.width : 1, height: stack ? 1 : size.height)
                             .offset(x: stack ? 0 : top, y: stack ? top : 0)
                     }
@@ -147,28 +189,40 @@ struct TerminalPairView<Primary: View, Secondary: View>: View {
     }
 
     private func pane<Content: View>(
-        _ session: TerminalSession, other: Bool, size: CGSize, @ViewBuilder content: () -> Content
+        _ session: TerminalSession, other: Bool, size: CGSize, canRotate: Bool, @ViewBuilder content: () -> Content
     ) -> some View {
         let hidden = pair.maximized && pair.focusedSecond != other
         return VStack(spacing: 0) {
-            if pair.second != nil { controls(session, other: other) }
+            if pair.second != nil {
+                if hidden {
+                    #if os(iOS)
+                        Color.clear.frame(height: 44)
+                    #else
+                        Color.clear.frame(height: 32)
+                    #endif
+                } else {
+                    controls(session, other: other, canRotate: canRotate)
+                }
+            }
             content().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .disabled(other && pair.waiting != nil)
                 .modifier(TerminalDrop(pair: pair, primary: primary, other: other))
         }
         .frame(width: max(1, size.width), height: max(1, size.height), alignment: .top)
         .clipped()
-        .opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
+        .opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).disabled(hidden).accessibilityHidden(hidden)
         .simultaneousGesture(
             TapGesture().onEnded {
-                if pair.second != nil { pair.focus(other, primary: primary) }
+                if pair.second != nil, !other || (pair.waiting == nil && pair.failure == nil) {
+                    pair.focus(other, primary: primary)
+                }
             })
     }
 
-    private func controls(_ session: TerminalSession, other: Bool) -> some View {
+    private func controls(_ session: TerminalSession, other: Bool, canRotate: Bool) -> some View {
         let focused = pair.focusedSecond == other
-        let status = session.nativeStatus
-        let title = status?.tabs.first(where: { $0.id == status?.activeTabID })?.title ?? session.name
+        let status = session.keyboardTabStatus
+        let index = status?.tabs.firstIndex(where: { $0.id == status?.activeTabID })
+        let title = index.flatMap { status?.tabTitle(at: $0) } ?? session.name
         return HStack(spacing: 6) {
             Button {
                 pair.focus(other, primary: primary)
@@ -179,20 +233,47 @@ struct TerminalPairView<Primary: View, Secondary: View>: View {
                 #endif
             } label: {
                 HStack {
-                    Circle().fill(focused ? WorkspaceTheme.accent : .secondary).frame(width: 7, height: 7)
+                    if let index {
+                        Text(index + 1, format: .number).font(.caption.bold()).monospacedDigit()
+                            .frame(minWidth: 20, minHeight: 20)
+                            .background(
+                                (focused ? WorkspaceTheme.accent : Color.gray).opacity(0.16),
+                                in: RoundedRectangle(cornerRadius: 6))
+                    }
                     Text(verbatim: title).font(.callout.bold()).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }
-            Button("Smaller Text", systemImage: "minus.magnifyingglass") {
-                TerminalPair.resize(session, to: session.terminal.font.pointSize - 1)
-            }
-            Button("Larger Text", systemImage: "plus.magnifyingglass") {
-                TerminalPair.resize(session, to: session.terminal.font.pointSize + 1)
-            }
-            Button("Rotate Split", systemImage: pair.stacked ? "rectangle.split.2x1" : "rectangle.split.1x2") {
-                pair.stacked.toggle()
-            }
+            .help(title).disabled(other && (pair.waiting != nil || pair.failure != nil))
+            Menu {
+                Button("Smaller Text", systemImage: "minus.magnifyingglass") {
+                    TerminalPair.resize(session, to: session.terminal.font.pointSize - 1)
+                }
+                Button("Larger Text", systemImage: "plus.magnifyingglass") {
+                    TerminalPair.resize(session, to: session.terminal.font.pointSize + 1)
+                }
+                Divider()
+                if !pair.maximized {
+                    if canRotate {
+                        Button(
+                            "Rotate Split", systemImage: pair.stacked ? "rectangle.split.2x1" : "rectangle.split.1x2"
+                        ) {
+                            pair.stacked.toggle()
+                        }
+                    }
+                    Button("Equalize Panes", systemImage: "equal") { pair.ratio = 0.5 }
+                    if let id = session.splitPartner?.keyboardTabStatus?.activeTabID, let status {
+                        Button("Swap Tabs", systemImage: "arrow.left.arrow.right") {
+                            session.chooseTab(id, epoch: status.version.epoch)
+                            pair.focus(other, primary: primary)
+                        }.disabled(pair.waiting != nil || session.selectingTabID != nil)
+                    }
+                }
+                if !other { Button("Close Split", systemImage: "rectangle") { pair.close() } }
+            } label: {
+                Image(systemName: "ellipsis").frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Pane Options").help("Pane Options")
             Button(
                 pair.maximized ? "Restore Split" : "Maximize",
                 systemImage: pair.maximized
@@ -200,9 +281,9 @@ struct TerminalPairView<Primary: View, Secondary: View>: View {
             ) {
                 pair.focus(other, primary: primary)
                 pair.maximized.toggle()
-            }
+            }.help(pair.maximized ? "Restore Split" : "Maximize")
             if other {
-                Button("Close Split", systemImage: "xmark") { pair.close() }
+                Button("Close Split", systemImage: "xmark") { pair.close() }.help("Close Split")
             }
         }
         .buttonStyle(TerminalPairButtonStyle()).labelStyle(.iconOnly)
@@ -213,7 +294,7 @@ struct TerminalPairView<Primary: View, Secondary: View>: View {
         #else
             .frame(height: 32)
         #endif
-        .background(.white.opacity(focused ? 0.065 : 0.03))
+        .background(focused ? WorkspaceTheme.accent.opacity(0.09) : .white.opacity(0.025))
     }
 }
 
@@ -221,7 +302,7 @@ private struct TerminalPairButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             #if os(iOS)
-                .frame(minWidth: 38, minHeight: 42)
+                .frame(minWidth: 44, minHeight: 44)
             #else
                 .frame(minWidth: 26, minHeight: 26)
             #endif

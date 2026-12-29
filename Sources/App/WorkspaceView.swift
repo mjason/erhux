@@ -104,12 +104,13 @@ struct WorkspaceView: View {
         // Keep both the terminal and the inspector out of the voice editor's
         // keyboard layout. The clear cover still shows their current contents.
         let presentingDraft = voice.panelVisible
+        let keepGeometry = presentingDraft || desk.tools.presented
         NavigationStack {
             terminalContent
-                .ignoresSafeArea(presentingDraft ? .keyboard : [], edges: .bottom)
+                .ignoresSafeArea(keepGeometry ? .keyboard : [], edges: .bottom)
                 .navigationBarTitleDisplayMode(.inline)
         }
-        .ignoresSafeArea(presentingDraft ? .keyboard : [], edges: .bottom)
+        .ignoresSafeArea(keepGeometry ? .keyboard : [], edges: .bottom)
         .fullScreenCover(isPresented: Binding(
             get: { presentingDraft }, set: { if !$0 && voice.phase == .editing { voice.minimize() } }
         )) {
@@ -441,6 +442,8 @@ struct WorkspaceView: View {
                 }
             }
             if let pendingTask, current?.session == pendingTask.address.session { finishJump(pendingTask) }
+        }
+        .onChange(of: focusedTerminal.nativeStatus, initial: true) { old, current in
             if let current, let id = current.activeTabID,
                old?.activeTabID != id || old?.session != current.session || old?.version.epoch != current.version.epoch {
                 desk.tools.remember(.terminal(current.session, current.version.epoch, id))
@@ -652,58 +655,63 @@ struct WorkspaceView: View {
     }
 
     private var terminalPane: some View {
-        TerminalPairView(pair: desk.splitTerminal, primary: session) {
-            terminalBody(session, primary: true)
-        } other: { other in
-            terminalBody(other, primary: false)
+        VStack(spacing: 0) {
+            TerminalPairView(pair: desk.splitTerminal, primary: session) {
+                terminalBody(session, primary: true)
+            } other: { other in
+                terminalBody(other, primary: false)
+            }
+            // Both panes belong to the same tab strip. Keep its height even
+            // between snapshots, and scope popovers and actions to the focused client.
+            if session.usesExternalStatus {
+                Color.clear
+                    #if os(iOS)
+                    .frame(height: 44)
+                    #else
+                    .frame(height: 28)
+                    .padding(.bottom, 8)
+                    #endif
+                    .overlay(alignment: .top) {
+                        let owner = focusedTerminal
+                        if let snapshot = owner.keyboardTabStatus {
+                            NativeTerminalStatusBar(snapshot: snapshot, session: owner, voice: voice, split: { id, below in
+                                desk.splitTerminal.open(id, below: below, primary: session)
+                            })
+                            .id(owner.id)
+                            #if os(macOS)
+                            .frame(height: 28)
+                            #endif
+                        }
+                    }
+                    .padding(.horizontal, 10)
+            }
         }
     }
 
     private func terminalBody(_ session: TerminalSession, primary: Bool) -> some View {
         ZStack {
-            VStack(spacing: 0) {
-                TerminalSurface(terminal: session.terminal)
-                    .id(session.id)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                if session.usesExternalStatus {
-                    // Reserve the same space before the first snapshot and across session changes.
-                    Color.clear
-                        #if os(iOS)
-                        .frame(height: 44)
-                        #else
-                        .frame(height: 28)
-                        #endif
-                        .overlay {
-                            if let snapshot = session.keyboardTabStatus {
-                                NativeTerminalStatusBar(snapshot: snapshot, session: session, voice: voice, split: { id, below in
-                                    desk.splitTerminal.open(id, below: below, primary: self.session)
-                                })
-                            }
-                        }
-                        #if os(macOS)
-                        .padding(.bottom, 8)
-                        #endif
+            TerminalSurface(terminal: session.terminal)
+                .id(session.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                .opacity(session.state == .idle ? 0 : 1)
+                .allowsHitTesting(session.state == .attached)
+                .accessibilityHidden(session.state == .idle)
+                // macOS snaps the terminal to whole rows. Floating panels must not
+                // expand the stack and recenter the terminal in the leftover space.
+                .overlay {
+                    if let menu = session.spcMenu {
+                        NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
+                            guard session.spcMenu?.page == item.parent else { return }
+                            session.handleSPCKey(item.key)
+                        }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
+                            .transition(.opacity)
+                    } else if #available(macOS 15, iOS 18, *), let monitor = session.monitor {
+                        HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
+                            .transition(.opacity)
+                    }
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-            .opacity(session.state == .idle ? 0 : 1)
-            .allowsHitTesting(session.state == .attached)
-            .accessibilityHidden(session.state == .idle)
-            // macOS snaps the terminal to whole rows. Floating panels must not
-            // expand the stack and recenter the terminal in the leftover space.
-            .overlay {
-                if let menu = session.spcMenu {
-                    NativeSPCPanel(menu: menu, highlight: session.highlightSPC, activate: { item in
-                        guard session.spcMenu?.page == item.parent else { return }
-                        session.handleSPCKey(item.key)
-                    }, back: { session.handleSPCKey("\u{7f}") }, dismiss: session.closeSPC)
-                        .transition(.opacity)
-                } else if #available(macOS 15, iOS 18, *), let monitor = session.monitor {
-                    HostMonitorPanel(monitor: monitor, host: session.profile?.host ?? "", dismiss: session.closeMonitor)
-                        .transition(.opacity)
-                }
-            }
             if primary && session.state.canConnect {
                 connectCard
             } else if primary && session.state == .connecting {

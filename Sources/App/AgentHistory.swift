@@ -45,14 +45,15 @@ struct AgentHistoryPanel: View {
                     Spacer(minLength: 0)
                     Button("Resume", systemImage: "play.fill") { confirm = true }.disabled(restoring)
                 } else {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search conversations in this project", text: $query).textFieldStyle(.plain)
+                    WorkbenchFilter(prompt: "Search conversations in this project", text: $query)
                     Button("Starred", systemImage: favorites ? "star.fill" : "star") { favorites.toggle() }.labelStyle(
-                        .iconOnly)
+                        .iconOnly
+                    )
+                    .buttonStyle(WorkbenchIconStyle()).help("Starred").accessibilityAddTraits(
+                        favorites ? .isSelected : [])
                 }
                 if loading || restoring { ProgressView().controlSize(.small) }
-            }.padding(.horizontal, 16).frame(minHeight: 52).buttonStyle(.bordered)
-            Divider()
+            }.padding(.horizontal, 16).frame(minHeight: 44).workbenchActions()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if let row = selection {
@@ -66,14 +67,15 @@ struct AgentHistoryPanel: View {
                                         .headline)
                                     Spacer()
                                     Button("Copy", systemImage: "doc.on.doc") { TerminalSession.copyText(message.text) }
-                                        .labelStyle(.iconOnly)
+                                        .labelStyle(.iconOnly).help("Copy")
                                     Button("Add to Follow-up Queue", systemImage: "text.badge.plus") {
                                         if let target = panel.session.voiceTarget {
                                             panel.session.followUps.append(message.text, to: target)
                                             panel.tools.show(.drafts)
                                         }
-                                    }.labelStyle(.iconOnly).help("Add to Follow-up Queue")
-                                }.buttonStyle(.bordered)
+                                    }.labelStyle(.iconOnly).help("Add to Follow-up Queue").disabled(
+                                        panel.session.voiceTarget == nil)
+                                }.buttonStyle(WorkbenchIconStyle())
                                 Text(verbatim: message.text).textSelection(.enabled).frame(
                                     maxWidth: .infinity, alignment: .leading)
                             }.padding(14).background(
@@ -97,15 +99,14 @@ struct AgentHistoryPanel: View {
                                             Spacer(minLength: 6)
                                             Text(Date(timeIntervalSince1970: Double(row.modified)), style: .relative)
                                         }.font(.caption).foregroundStyle(.secondary)
-                                    }.frame(minHeight: 46).contentShape(Rectangle())
-                                }.buttonStyle(.plain)
+                                    }.padding(.horizontal, 9).frame(minHeight: 52).contentShape(Rectangle())
+                                }.buttonStyle(WorkbenchRowStyle())
                                 Button("Starred", systemImage: saved.contains(key(row)) ? "star.fill" : "star") {
                                     var set = saved
                                     if !set.insert(key(row)).inserted { set.remove(key(row)) }
                                     stars = (try? JSONEncoder().encode(set)) ?? Data()
-                                }.labelStyle(.iconOnly).buttonStyle(.bordered)
+                                }.labelStyle(.iconOnly).buttonStyle(WorkbenchIconStyle()).help("Starred")
                             }
-                            Divider()
                         }
                         if history.limited {
                             Text("Showing top matches. Refine your search.").foregroundStyle(.secondary)

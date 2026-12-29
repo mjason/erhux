@@ -13,7 +13,9 @@ struct ShellBlock: Decodable, Sendable, Equatable {
         return ["bash", "zsh", "sh", "ksh", "dash", "fish", "nu", "tcsh", "csh"].contains(process)
     }
     func canRepeat(in row: TerminalTask) -> Bool {
-        guard ended != nil, let cwd, cwd.hasPrefix("/"), cwd.utf8.elementsEqual((row.cwd ?? "").utf8) else { return false }
+        guard ended != nil, let cwd, cwd.hasPrefix("/"), cwd.utf8.elementsEqual((row.cwd ?? "").utf8) else {
+            return false
+        }
         return Self.canRun(in: row) && !command.isEmpty && VoiceInput.clean(command) == command
     }
     var problem: String { error?.isEmpty == false ? error! : output }
@@ -31,18 +33,20 @@ struct CommandHistoryPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                TextField("Filter commands", text: $query).textFieldStyle(.plain)
+                WorkbenchFilter(prompt: "Filter commands", text: $query)
                 Toggle("Failures", isOn: $onlyErrors).toggleStyle(.button)
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }.labelStyle(.iconOnly)
-            }.frame(minHeight: 52).padding(.horizontal, 16)
-            Divider()
+                    .buttonStyle(WorkbenchIconStyle()).help("Refresh")
+            }.frame(minHeight: 44).padding(.horizontal, 16)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if let row {
                         let entries = (row.blocks ?? []).filter {
                             (!onlyErrors || $0.failed) && FileSearch.matches(query, $0.command)
                         }
-                        if entries.isEmpty {
+                        if entries.isEmpty && !(row.blocks ?? []).isEmpty {
+                            ContentUnavailableView("No matching commands", systemImage: "terminal")
+                        } else if entries.isEmpty {
                             Text(
                                 "No matching commands. Shell integration with OSC 133 or 633 is required for command boundaries."
                             )
@@ -57,11 +61,14 @@ struct CommandHistoryPanel: View {
                             DisclosureGroup {
                                 VStack(alignment: .leading, spacing: 8) {
                                     if let cwd = block.cwd {
-                                        Label(cwd, systemImage: "folder").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                        Label(cwd, systemImage: "folder").font(.caption).foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
                                     }
                                     if !block.canRepeat(in: row) {
-                                        Text("Run again requires the original directory and an idle shell. You can still copy the command.")
-                                            .font(.caption).foregroundStyle(.secondary)
+                                        Text(
+                                            "Run again requires the original directory and an idle shell. You can still copy the command."
+                                        )
+                                        .font(.caption).foregroundStyle(.secondary)
                                     }
                                     Text(verbatim: block.output).font(.callout.monospaced()).textSelection(.enabled)
                                     if let error = block.error { Text(verbatim: error).foregroundStyle(.orange) }
@@ -83,7 +90,7 @@ struct CommandHistoryPanel: View {
                                         Spacer()
                                         Button("Run Again", systemImage: "arrow.clockwise") { pending = block }
                                             .disabled(!block.canRepeat(in: row) || session.voiceTarget != target)
-                                    }.buttonStyle(.bordered)
+                                    }.workbenchActions()
                                 }.padding(.vertical, 8)
                             } label: {
                                 HStack {
@@ -92,10 +99,13 @@ struct CommandHistoryPanel: View {
                                     Text(verbatim: block.command.isEmpty ? "—" : block.command).monospaced().lineLimit(
                                         2)
                                     Spacer()
-                                    if let code = block.exitCode { Text("Exit \(code)") }
+                                    if let code = block.exitCode {
+                                        Text("Exit \(code)").font(.caption.monospacedDigit())
+                                            .foregroundStyle(block.failed ? .orange : WorkspaceTheme.secondary)
+                                    }
                                     if let ms = block.duration { Text("\(ms) ms").foregroundStyle(.secondary) }
                                 }.frame(minHeight: 34)
-                            }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                            }.padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
                         }
                     } else if panel.tools.error == nil {
                         ProgressView()
@@ -104,7 +114,10 @@ struct CommandHistoryPanel: View {
             }
         }
         .task(id: refresh) {
-            guard let remote = session.reviewRemote, let current = session.voiceTarget else { return }
+            guard let remote = session.reviewRemote, let current = session.voiceTarget else {
+                panel.tools.error = String(localized: "Task no longer available")
+                return
+            }
             target = current
             panel.tools.error = nil
             do {
@@ -132,10 +145,16 @@ struct CommandHistoryPanel: View {
                             localized: "Target changed. Check the terminal before running again.")
                         return
                     }
-                    guard let input = TaskInput(now, text: block.command, bracketed: false, command: block) else { return }
+                    guard let input = TaskInput(now, text: block.command, bracketed: false, command: block) else {
+                        return
+                    }
                     session.sendTaskInput(input, to: target) { ok in
-                        if ok { panel.tools.presented = false }
-                        else { panel.tools.error = String(localized: "Command not confirmed. Check the terminal before retrying.") }
+                        if ok {
+                            panel.tools.presented = false
+                        } else {
+                            panel.tools.error = String(
+                                localized: "Command not confirmed. Check the terminal before retrying.")
+                        }
                     }
                 }
             }

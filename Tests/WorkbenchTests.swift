@@ -12,6 +12,120 @@ final class WorkbenchTests: XCTestCase {
         XCTAssertEqual(FileSearch.location("a:b.swift:123").1, 123)
         XCTAssertNil(FileSearch.location("a:0").1)
         XCTAssertNil(FileSearch.location("a:-8").1)
+        XCTAssertEqual(FileSearch.folder("src/示例.swift", project: "Atlas"), "Atlas  /  src")
+        XCTAssertEqual(FileSearch.folder("README.md", project: "Atlas"), "Atlas")
+    }
+
+    func testLineJumpWaitsForTheTextViewport() throws {
+        let code = (1...60).map { "line \($0)" }.joined(separator: "\n")
+        let pane = ReviewPane(diff: false)
+        pane.editor.isEditable = false
+        pane.storage?.setAttributedString(NSAttributedString(string: code))
+        pane.index(code)
+        let tenth = try XCTUnwrap(ReviewStore.lineRange(in: code, start: 10, end: 10))
+        pane.jump(to: tenth)
+        XCTAssertNil(pane.gutter.highlightedOffset)
+        pane.frame = CGRect(x: 0, y: 0, width: 500, height: 320)
+        #if os(macOS)
+            pane.layoutSubtreeIfNeeded()
+        #else
+            pane.layoutIfNeeded()
+        #endif
+        XCTAssertEqual(pane.gutter.highlightedOffset, tenth.location)
+        XCTAssertEqual(pane.selection, tenth)
+    }
+
+    func testLongJumpKeepsTheDestinationInsideTheViewport() throws {
+        let code = (1...4096).map { "export const build\($0) = \($0 * 3)" }.joined(separator: "\n")
+        let pane = ReviewPane(diff: false)
+        pane.editor.isEditable = false
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        pane.storage?.setAttributedString(
+            NSAttributedString(
+                string: code,
+                attributes: [
+                    .font: ReviewFont.monospacedSystemFont(ofSize: 14, weight: .regular), .paragraphStyle: style,
+                ]))
+        pane.index(code)
+        pane.frame = CGRect(x: 0, y: 0, width: 500, height: 560)
+        let editor = pane.editor
+        #if os(macOS)
+            let window = NSWindow(contentRect: pane.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = pane
+            defer { window.contentView = nil }
+            pane.layoutSubtreeIfNeeded()
+            let layout = try XCTUnwrap(editor.textLayoutManager)
+            let content = try XCTUnwrap(layout.textContentManager)
+        #else
+            pane.layoutIfNeeded()
+            XCTAssertTrue(editor.isAccessibilityElement)
+            let accessible = try XCTUnwrap(editor.accessibilityAttributedValue)
+            XCTAssertEqual(accessible.string, code)
+            XCTAssertNil(accessible.attribute(.font, at: 0, effectiveRange: nil))
+        #endif
+        for line in [115, 10, 3800, 214, 4010] {
+            let range = try XCTUnwrap(ReviewStore.lineRange(in: code, start: line, end: line))
+            pane.jump(to: range)
+            #if os(macOS)
+                pane.layoutSubtreeIfNeeded()
+                layout.textViewportLayoutController.layoutViewport()
+                let position = try XCTUnwrap(content.location(content.documentRange.location, offsetBy: range.location))
+                let fragment = try XCTUnwrap(layout.textLayoutFragment(for: position))
+                let frame = fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: editor.textContainerOrigin.y)
+                XCTAssertTrue(
+                    editor.visibleRect.intersects(frame), "Line \(line) at \(frame), viewport \(editor.visibleRect)")
+            #else
+                editor.layoutIfNeeded()
+                let position = try XCTUnwrap(editor.position(from: editor.beginningOfDocument, offset: range.location))
+                let caret = editor.caretRect(for: position)
+                XCTAssertGreaterThan(caret.height, 0)
+                XCTAssertGreaterThanOrEqual(caret.minY, editor.bounds.minY)
+                XCTAssertLessThanOrEqual(caret.maxY, editor.bounds.maxY)
+            #endif
+            XCTAssertEqual(pane.gutter.highlightedOffset, range.location)
+        }
+    }
+
+    func testWorkbenchNavigationCoversEveryPageExactlyOnce() {
+        let pages = WorkbenchPage.sections.flatMap { $0 }
+        XCTAssertEqual(Set(pages), Set(WorkbenchPage.allCases))
+        XCTAssertEqual(pages.count, WorkbenchPage.allCases.count)
+        XCTAssertEqual(pages.filter { $0.shortcut != nil }, [.open, .recent, .grep, .actions])
+    }
+
+    func testParallelDraftRejectsBlankInputAndReusesAvailableSuffix() {
+        var draft = Experiment.Draft()
+        draft.prompt = " \n "
+        XCTAssertFalse(draft.canStart)
+        draft.prompt = "compare"
+        XCTAssertTrue(draft.canStart)
+        draft.add()
+        draft.items.removeFirst()
+        draft.add()
+        XCTAssertTrue(draft.canStart)
+        XCTAssertEqual(Set(draft.items.map(\.name)).count, 3)
+        draft.items[0].name = "   "
+        XCTAssertFalse(draft.canStart)
+    }
+
+    func testUnreadTaskStaysVisibleWhenInspectedAndMatchesOutput() throws {
+        let row = try task("done", ["activity": ["app": "Codex", "state": "done", "message": "84 checks passed"]])
+        XCTAssertTrue(row.visible(query: "84 checks", unreadOnly: false, unread: false, inspecting: false))
+        XCTAssertTrue(row.visible(query: "", unreadOnly: true, unread: false, inspecting: true))
+        XCTAssertFalse(row.visible(query: "", unreadOnly: true, unread: false, inspecting: false))
+        XCTAssertFalse(row.visible(query: "no_such_task", unreadOnly: false, unread: true, inspecting: true))
+    }
+
+    func testSplitRespectsAvailableSpaceAndRestoresRatio() {
+        let narrow = TerminalPair.Layout(size: CGSize(width: 350, height: 800), stacked: false, ratio: 0.2)
+        XCTAssertTrue(narrow.stacked)
+        XCTAssertGreaterThanOrEqual(narrow.first, 148)
+        let wide = TerminalPair.Layout(size: CGSize(width: 700, height: 900), stacked: false, ratio: 0.2)
+        XCTAssertFalse(wide.stacked)
+        XCTAssertGreaterThanOrEqual(wide.first, 276)
+        let expanded = TerminalPair.Layout(size: CGSize(width: 1501, height: 900), stacked: false, ratio: 0.2)
+        XCTAssertEqual(expanded.first, 300)
     }
 
     func testPinKeepsRelativeOrderAndIdentity() async throws {
@@ -26,7 +140,10 @@ final class WorkbenchTests: XCTestCase {
             $0.symbol = .bot
         }
         styles.edit(snapshot, 5) { $0.pinned = true }
-        let ordered = styles.ordered(snapshot)
+        let left = TerminalSession(name: "main", tabStyles: styles)
+        let right = TerminalSession(name: "main", tabStyles: left.tabStyles)
+        XCTAssertTrue(left.tabStyles === right.tabStyles)
+        let ordered = right.tabStyles.ordered(snapshot)
         XCTAssertEqual(ordered.tabs.map(\.id), [5, 77, 8])
         XCTAssertEqual(ordered.activeTabID, 8)
         XCTAssertEqual(styles.style(snapshot, 77).icon, "sparkles")
@@ -62,9 +179,21 @@ final class WorkbenchTests: XCTestCase {
         XCTAssertEqual(desc.differences[2], [0])
     }
 
+    func testGitFilesUseTheCorrectSideOfTheIndex() {
+        let both = RepositorySummary.Change(path: "src/文档/Help.md", status: "AM")
+        XCTAssertEqual(both.name, "Help.md")
+        XCTAssertEqual(both.folder, "src/文档")
+        XCTAssertEqual(both.mark(staged: true), "A")
+        XCTAssertEqual(both.mark(staged: false), "M")
+        let new = RepositorySummary.Change(path: "new.swift", status: "??")
+        XCTAssertEqual(new.mark(staged: false), "U")
+        XCTAssertFalse(new.staged)
+    }
+
     func testPartialStageTargetsIndexAndBindsCommitToRef() async throws {
         for code in ["MM", "AM"] {
-            let info = RepositorySummary(branch: "feature/a", head: "base", index: "index", upstream: nil,
+            let info = RepositorySummary(
+                branch: "feature/a", head: "base", index: "index", upstream: nil,
                 branches: [], changes: [.init(path: "one", status: code)], commits: [], marks: [])
             XCTAssertTrue(info.changes[0].staged && info.changes[0].unstaged)
             XCTAssertEqual(info.comparison(staged: true), ["from": "base", "to": "index"])
@@ -91,6 +220,20 @@ final class WorkbenchTests: XCTestCase {
         XCTAssertTrue(queue.items.isEmpty)
     }
 
+    func testUndoDraftRemovalRestoresExactTargetAndOriginalPositionOnce() {
+        let queue = FollowUpQueue()
+        let target = VoiceTarget(connection: UUID(), session: "test", epoch: 2, tab: 3)
+        queue.append("first", to: target)
+        queue.append("second", to: target)
+        let item = queue.items[0]
+        queue.remove(item.id)
+        queue.restore(item, at: 0)
+        queue.restore(item, at: 0)
+        XCTAssertEqual(queue.items.first, item)
+        XCTAssertEqual(queue.items.count, 2)
+        XCTAssertNil(queue.armed)
+    }
+
     func testDraftQueueKeepsTargets() async throws {
         let queue = FollowUpQueue()
         let a = VoiceTarget(connection: UUID(), session: "main", epoch: 8, tab: 1)
@@ -114,7 +257,8 @@ final class WorkbenchTests: XCTestCase {
     private func task(_ state: String?, _ changes: [String: Any] = [:]) throws -> TerminalTask {
         var data: [String: Any] = [
             "session": "main", "instance": "p1", "title": "chart", "tab": 3, "pane": 8, "process": "codex",
-            "cwd": "/repo", "updated": state == "working" ? 15 : 22, "single": true, "program": "code", "generation": 1, "started": 10, "transition": 12,
+            "cwd": "/repo", "updated": state == "working" ? 15 : 22, "single": true, "program": "code", "generation": 1,
+            "started": 10, "transition": 12,
         ]
         if let state { data["activity"] = ["state": state, "app": "Codex"] }
         for (key, value) in changes { data[key] = value }
@@ -143,8 +287,10 @@ final class WorkbenchTests: XCTestCase {
     func testTaskGenerationAndNotificationIdentity() async throws {
         for program in [NSNull(), "code"] as [Any] {
             let source = try task("working", ["program": program])
-            XCTAssertFalse(try FollowUpQueue.completed(source, task("done", ["program": program, "started": 20, "generation": 2])))
-            XCTAssertFalse(try FollowUpQueue.completed(source, task("done", ["program": program, "generation": NSNull()])))
+            XCTAssertFalse(
+                try FollowUpQueue.completed(source, task("done", ["program": program, "started": 20, "generation": 2])))
+            XCTAssertFalse(
+                try FollowUpQueue.completed(source, task("done", ["program": program, "generation": NSNull()])))
         }
         let blocked = try task("blocked")
         let done = try task("done")
@@ -178,7 +324,8 @@ final class WorkbenchTests: XCTestCase {
     func testRerunChecksOriginalCommandDirectoryEvenBeforeHistoryOpened() async throws {
         let here = try task(nil, ["process": "zsh"])
         let elsewhere = try task(nil, ["process": "zsh", "cwd": "/other"])
-        let block = try JSONDecoder().decode(ShellBlock.self,
+        let block = try JSONDecoder().decode(
+            ShellBlock.self,
             from: Data(#"{"command":"cat one","output":"ok","cwd":"/repo","ended":90}"#.utf8))
         XCTAssertTrue(block.canRepeat(in: here))
         XCTAssertFalse(block.canRepeat(in: elsewhere))

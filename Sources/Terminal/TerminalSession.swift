@@ -92,7 +92,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     @ObservationIgnored private var pendingDraft: ErhuConnection.Delivery?
     private(set) var checkpointNote: String?
     static let autoCheckpoint = "erhu.skipPromptCheckpoints"
-    let tabStyles = TerminalTabStyles()
+    let tabStyles: TerminalTabStyles
     var state = State.idle
     var pendingLink: PendingLink?
     var reviewRemote: ReviewRemote? {
@@ -254,8 +254,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
     #endif
 
-    init(name: String) {
+    init(name: String, tabStyles: TerminalTabStyles? = nil) {
         self.name = name
+        self.tabStyles = tabStyles ?? TerminalTabStyles()
         terminal = MetalTerminalView(frame: .init(x: 0, y: 0, width: 720, height: 440), font: nil)
         WorkspaceTheme.configure(terminal)
         terminal.terminalDelegate = self

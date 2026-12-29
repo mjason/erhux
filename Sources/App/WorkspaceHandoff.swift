@@ -148,7 +148,8 @@ struct WorkspaceHandoff: Identifiable, Codable, Sendable {
             await group.refresh(reset: true)
             if let tab = group.currentTab, tab.port == 0,
                 let saved = layout.groups.first(where: { $0.tabs.contains(tab) }),
-                let index = saved.tabs.firstIndex(of: tab), saved.modes.indices.contains(index) {
+                let index = saved.tabs.firstIndex(of: tab), saved.modes.indices.contains(index)
+            {
                 let mode = saved.modes[index]
                 if group.modes.contains(mode), mode != group.mode { group.show(mode) }
             }
@@ -203,6 +204,7 @@ struct HandoffPanel: View {
     @State private var busy = false
     @State private var selected: WorkspaceHandoff?
     @State private var saved = false
+    @State private var removing: WorkspaceHandoff?
 
     var body: some View {
         ScrollView {
@@ -222,13 +224,17 @@ struct HandoffPanel: View {
                             include = false
                             rows = try await remote.tool("handoffs", as: [WorkspaceHandoff].self)
                         }
-                    }.buttonStyle(.borderedProminent).disabled(panel.desk.current == nil)
+                    }.workbenchPrimary().disabled(panel.desk.current == nil)
                     if saved { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Refresh", systemImage: "arrow.clockwise") { refresh() }.labelStyle(.iconOnly)
+                    Button("Refresh", systemImage: "arrow.clockwise") { refresh() }.labelStyle(.iconOnly).buttonStyle(
+                        WorkbenchIconStyle()
+                    ).help("Refresh")
                 }
-                Divider()
+                if rows.isEmpty && !busy && panel.tools.error == nil {
+                    ContentUnavailableView("No saved workspaces", systemImage: "rectangle.on.rectangle")
+                }
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -252,19 +258,30 @@ struct HandoffPanel: View {
                             Label("\(row.layout.groups.flatMap(\.tabs).count)", systemImage: "doc.on.doc")
                             if row.voice != nil || !row.drafts.isEmpty { Image(systemName: "waveform") }
                             Spacer()
-                            Button("Delete", systemImage: "trash", role: .destructive) {
-                                perform { remote in
-                                    rows = try await remote.tool(
-                                        "forgetHandoff", WorkspaceHandoff.Forget(project: row.project, time: row.time),
-                                        as: [WorkspaceHandoff].self)
-                                }
-                            }.labelStyle(.iconOnly)
+                            Button("Delete", systemImage: "trash", role: .destructive) { removing = row }
+                                .labelStyle(.iconOnly).buttonStyle(WorkbenchIconStyle()).help("Delete")
                             Button("Restore Workspace") { selected = row }
                         }
-                    }.padding(14).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                    }.padding(14).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
                 }
-            }.buttonStyle(.bordered).padding(18)
+            }.workbenchActions().padding(.horizontal, 16).padding(.bottom, 16)
         }.onAppear(perform: refresh).disabled(busy)
+            .confirmationDialog(
+                "Remove saved workspace?",
+                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                titleVisibility: .visible, presenting: removing
+            ) { row in
+                Button("Delete", role: .destructive) {
+                    perform { remote in
+                        rows = try await remote.tool(
+                            "forgetHandoff", WorkspaceHandoff.Forget(project: row.project, time: row.time),
+                            as: [WorkspaceHandoff].self)
+                        saved = false
+                    }
+                }
+            } message: { row in
+                Text(verbatim: row.project)
+            }
             .confirmationDialog(
                 "Restore saved tabs and layout?",
                 isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),

@@ -6,6 +6,12 @@ struct RepositorySummary: Decodable, Sendable {
         var id: String { path }
         var staged: Bool { status.first != " " && status.first != "?" }
         var unstaged: Bool { status.last != " " }
+        var name: String { (path as NSString).lastPathComponent }
+        var folder: String { (path as NSString).deletingLastPathComponent }
+        func mark(staged: Bool) -> String {
+            let letter = staged ? status.first : status.last
+            return letter == "?" ? "U" : String(letter ?? " ")
+        }
     }
     struct Commit: Decodable, Sendable, Identifiable {
         let id, author, title: String
@@ -31,7 +37,8 @@ struct RepositorySummary: Decodable, Sendable {
     }
     func commitRequest(_ message: String) -> [String: String]? {
         guard let index, let expectedRef, changes.contains(where: \.staged),
-              !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
         return ["action": "commit", "head": head, "index": index, "expectedRef": expectedRef, "message": message]
     }
 }
@@ -134,7 +141,8 @@ struct RepositoryPanel: View {
     let panel: WorkbenchPanel
     @State private var info: RepositorySummary?
     @State private var section = 0
-    @State private var message = ""
+    @Binding var message: String
+    @FocusState private var writing: Bool
     @State private var busy = false
     @State private var request: [String: String] = [:]
     @State private var diff: CombinedReview?
@@ -152,7 +160,9 @@ struct RepositoryPanel: View {
         VStack(spacing: 0) {
             HStack {
                 if diff != nil {
-                    Button("Back", systemImage: "chevron.left") { diff = nil }.labelStyle(.iconOnly)
+                    Button("Back", systemImage: "chevron.left") { diff = nil }.labelStyle(.iconOnly).buttonStyle(
+                        WorkbenchIconStyle()
+                    ).help("Back")
                     Text(title).lineLimit(1).truncationMode(.middle).bold()
                 } else {
                     Picker("Source Control", selection: $section) {
@@ -164,14 +174,13 @@ struct RepositoryPanel: View {
                 }
                 Spacer(minLength: 2)
                 if let diff, let op = reviewingCommit, diff.to == op["index"], !diff.files.isEmpty {
-                    Button("Commit Staged") { request = op }.buttonStyle(.borderedProminent)
+                    Button("Commit Staged") { request = op }.workbenchPrimary()
                 }
                 if busy { ProgressView().controlSize(.small) }
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     if diff != nil { show(base, title, first: selectedPath, commit: reviewingCommit) } else { reload() }
-                }.labelStyle(.iconOnly).buttonStyle(.bordered)
-            }.frame(minHeight: 54).padding(.horizontal, 14)
-            Divider()
+                }.labelStyle(.iconOnly).buttonStyle(WorkbenchIconStyle()).help("Refresh")
+            }.frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if let diff, let store {
@@ -189,11 +198,13 @@ struct RepositoryPanel: View {
                         case 2: commits(info)
                         default: workflows
                         }
+                    } else if panel.tools.error == nil {
+                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 80)
                     }
                 }.padding(16)
             }.id(title + String(section) + (diff?.from ?? ""))
         }
-        .buttonStyle(.bordered)
+        .workbenchActions()
         .disabled(busy)
         .task(id: store?.remote.root) {
             guard let store else { return }
@@ -205,8 +216,9 @@ struct RepositoryPanel: View {
         ) { op in
             Button(confirmation(op)) { apply(op) }
         } message: { op in
-            Text(verbatim: [op["expectedRef"], op["message"] ?? op["upstream"] ?? op["branch"]]
-                .compactMap { $0 }.joined(separator: "\n"))
+            Text(
+                verbatim: [op["expectedRef"], op["message"] ?? op["upstream"] ?? op["branch"]]
+                    .compactMap { $0 }.joined(separator: "\n"))
         }
         .confirmationDialog(
             "Undo This Hunk?", isPresented: Binding(get: { undo != nil }, set: { if !$0 { undo = nil } }),
@@ -244,19 +256,20 @@ struct RepositoryPanel: View {
             } label: {
                 Label(info.branch.isEmpty ? "HEAD" : info.branch, systemImage: "arrow.triangle.branch").lineLimit(1)
             }
-            .menuStyle(.borderlessButton)
-            Spacer()
-            Button("Combined Diff") { show([:], String(localized: "Working Tree")) }
+            .menuStyle(.borderlessButton).help(info.branch)
+            Spacer(minLength: 2)
+            Button("Combined Diff") { show([:], String(localized: "Working Tree")) }.disabled(info.changes.isEmpty)
             Button("Push", systemImage: "arrow.up") {
                 request = ["action": "push", "head": info.head, "branch": info.branch, "upstream": info.upstream ?? ""]
             }.disabled(info.upstream == nil)
         }
         HStack {
-            TextField("Commit message", text: $message, axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
+            TextField("Commit message", text: $message, axis: .vertical)
+                .lineLimit(1...5).focused($writing).workbenchField(focused: writing)
             Button("Review Staged") {
                 guard let args = info.comparison(staged: true), let op = info.commitRequest(message) else { return }
                 show(args, String(localized: "Staged Changes") + " · " + info.branch, commit: op)
-            }.disabled(info.commitRequest(message) == nil)
+            }.workbenchPrimary().disabled(info.commitRequest(message) == nil)
         }
         if info.changes.isEmpty { ContentUnavailableView("No Changes", systemImage: "checkmark.circle") }
         if info.index == nil {
@@ -272,27 +285,59 @@ struct RepositoryPanel: View {
             Divider()
             let name = staged ? String(localized: "Staged Changes") : String(localized: "Unstaged Changes")
             let args = info.comparison(staged: staged)
-            Button { if let args { show(args, name) } } label: {
-                Label(name, systemImage: "doc.text.magnifyingglass").font(.headline)
-            }.buttonStyle(.plain).disabled(args == nil)
-            ForEach(rows) { change in
-                HStack {
-                    Text(verbatim: String((staged ? change.status.first : change.status.last) ?? " "))
-                        .font(.system(.body, design: .monospaced)).foregroundStyle(staged ? Color.green : .orange)
-                    Button {
-                        if let args { show(args, name + " · " + change.path, first: change.path) }
-                    } label: {
-                        Text(verbatim: change.path).lineLimit(2).truncationMode(.middle)
-                    }.buttonStyle(.plain).disabled(args == nil)
-                    Spacer()
-                    Button {
-                        apply(["action": staged ? "unstage" : "stage", "head": info.head, "path": change.path])
-                    } label: {
-                        Label(staged ? String(localized: "Unstage") : String(localized: "Stage"),
-                              systemImage: staged ? "minus" : "plus")
-                    }.labelStyle(.iconOnly).help(staged ? String(localized: "Unstage") : String(localized: "Stage"))
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    if let args { show(args, name) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(name).font(.subheadline.weight(.semibold))
+                        Text(rows.count, format: .number).font(.caption.monospacedDigit())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.white.opacity(0.09), in: Capsule())
+                        Spacer()
+                        Image(systemName: "doc.text.magnifyingglass")
+                    }.padding(.horizontal, 8).frame(minHeight: 34).foregroundStyle(.secondary)
+                }.buttonStyle(WorkbenchRowStyle()).disabled(args == nil).help("Combined Diff")
+                ForEach(rows) { change in
+                    changeRow(change, staged: staged, info: info, args: args, title: name)
                 }
             }
+        }
+    }
+
+    private func changeRow(
+        _ change: RepositorySummary.Change, staged: Bool, info: RepositorySummary,
+        args: [String: String]?, title: String
+    ) -> some View {
+        let mark = change.mark(staged: staged)
+        let color: Color = mark == "D" ? .red : ["A", "U"].contains(mark) ? .green : .orange
+        let action = staged ? String(localized: "Unstage") : String(localized: "Stage")
+        return HStack(spacing: 10) {
+            Button {
+                if let args { show(args, title + " · " + change.path, first: change.path) }
+            } label: {
+                HStack(spacing: 9) {
+                    ReviewFileIcon.file(change.name)
+                    Text(verbatim: change.name).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                    if !change.folder.isEmpty {
+                        Text(verbatim: change.folder).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.head)
+                    }
+                    Spacer(minLength: 0)
+                    Text(verbatim: mark).font(.system(.caption, design: .monospaced).bold())
+                        .foregroundStyle(color).frame(width: 22, height: 22)
+                        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                        .help(change.status == "??" ? String(localized: "Untracked") : change.status)
+                }.padding(.horizontal, 8).frame(minHeight: 41)
+            }.buttonStyle(WorkbenchRowStyle()).disabled(args == nil).help(change.path)
+                .contextMenu {
+                    Button("Copy Path", systemImage: "doc.on.doc") { TerminalSession.copyText(change.path) }
+                    Button("Open", systemImage: "doc") { panel.visit(.location(change.path, nil)) }
+                        .disabled(change.status.contains("D"))
+                }
+            Button(action, systemImage: staged ? "minus" : "plus") {
+                apply(["action": staged ? "unstage" : "stage", "head": info.head, "path": change.path])
+            }.labelStyle(.iconOnly).buttonStyle(WorkbenchIconStyle()).help(action)
         }
     }
 
@@ -397,7 +442,11 @@ struct RepositoryPanel: View {
     private func apply(_ op: [String: String]) {
         perform { store in
             _ = try await store.remote.tool("repoAction", op, as: WorkbenchResult.self)
-            if op["action"] == "commit" { message = ""; diff = nil; reviewingCommit = nil }
+            if op["action"] == "commit" {
+                message = ""
+                diff = nil
+                reviewingCommit = nil
+            }
             if op["action"] == "switch" { store.project = nil }
             await store.refresh(reset: true)
             await load(store)

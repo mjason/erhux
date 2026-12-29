@@ -30,21 +30,41 @@ struct Experiment: Decodable, Identifiable, Sendable {
         var prompt = ""
         var tests = ""
     }
+    struct Draft {
+        var base = "HEAD"
+        var creating = false
+        var items: [Experiment.Spec] = [
+            .init(name: "option-a", agent: "codex"), .init(name: "option-b", agent: "claude"),
+        ]
+        var shared = true
+        var prompt = ""
+        var tests = ""
+        var commit = ""
+
+        var canStart: Bool {
+            let names = items.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return !items.isEmpty && !names.contains("") && Set(names).count == items.count
+                && items.allSatisfy {
+                    $0.agent.isEmpty
+                        || !(shared ? prompt : $0.prompt).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+        }
+
+        mutating func add() {
+            guard items.count < 4 else { return }
+            let used = Set(items.map(\.name))
+            if let next = ["a", "b", "c", "d"].map({ "option-" + $0 }).first(where: { !used.contains($0) }) {
+                items.append(.init(name: next, agent: "codex"))
+            }
+        }
+    }
 }
 
 struct ParallelPanel: View {
     let panel: WorkbenchPanel
     @State private var runs = [Experiment]()
     @State private var summary: RepositorySummary?
-    @State private var base = "HEAD"
-    @State private var creating = false
-    @State private var items: [Experiment.Spec] = [
-        .init(name: "option-a", agent: "codex"), .init(name: "option-b", agent: "claude"),
-    ]
-    @State private var shared = true
-    @State private var prompt = ""
-    @State private var tests = ""
-    @State private var commit = ""
+    @Binding var draft: Experiment.Draft
     @State private var request = [String: String]()
     @State private var busy = false
     @State private var compare = Set<String>()
@@ -52,40 +72,37 @@ struct ParallelPanel: View {
     @State private var grouped = false
 
     private var remote: ReviewRemote? { panel.desk.current?.active.remote }
-    private var canStart: Bool {
-        !items.isEmpty && Set(items.map(\.name)).count == items.count
-            && items.allSatisfy { !$0.name.isEmpty && ($0.agent.isEmpty || !(shared ? prompt : $0.prompt).isEmpty) }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                if creating {
-                    Button("Back", systemImage: "chevron.left") { creating = false }
+                if draft.creating {
+                    Button("Back", systemImage: "chevron.left") { draft.creating = false }
                     Spacer()
                     Button("Create & Start", systemImage: "play.fill") { request = ["action": "create"] }
-                        .buttonStyle(.borderedProminent).disabled(!canStart)
+                        .workbenchPrimary().disabled(!draft.canStart)
                 } else {
                     Picker("View", selection: $grouped) {
                         Text("Worktrees").tag(false)
                         Text("Projects").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260)
+                    }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260, alignment: .leading)
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
                     if !grouped {
-                        Button("Refresh", systemImage: "arrow.clockwise") { load() }.labelStyle(.iconOnly)
-                        Button("New", systemImage: "plus") { creating = true }.disabled(summary == nil)
+                        Button("Refresh", systemImage: "arrow.clockwise") { load() }.labelStyle(.iconOnly).buttonStyle(
+                            WorkbenchIconStyle()
+                        ).help("Refresh")
+                        Button("New", systemImage: "plus") { draft.creating = true }.workbenchPrimary().disabled(
+                            summary == nil)
                     }
                 }
-            }.padding(.horizontal, 16).frame(minHeight: 54)
-            Divider()
+            }.padding(.horizontal, 16).frame(minHeight: 44)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if grouped {
                         ForEach(panel.desk.projects) { project in
                             ProjectChanges(panel: panel, project: project)
                         }
-                    } else if creating {
+                    } else if draft.creating {
                         form
                     } else {
                         if runs.isEmpty && summary != nil {
@@ -97,8 +114,8 @@ struct ParallelPanel: View {
                         if !compare.isEmpty { comparison }
                     }
                 }.padding(16)
-            }.id(creating)
-        }.buttonStyle(.bordered).disabled(busy)
+            }.id(draft.creating)
+        }.workbenchActions().disabled(busy)
             .task(id: remote?.root) {
                 guard let remote else { return }
                 await refresh(remote)
@@ -135,40 +152,39 @@ struct ParallelPanel: View {
     }
 
     @ViewBuilder private var form: some View {
-        Picker("Base Branch", selection: $base) {
+        Picker("Base Branch", selection: $draft.base) {
             Text("HEAD").tag("HEAD")
             ForEach(summary?.branches ?? [], id: \.self) { Text($0).tag($0) }
             ForEach(summary?.commits.prefix(12).map({ $0 }) ?? []) {
                 Text(String($0.id.prefix(7)) + " · " + $0.title).tag($0.id)
             }
         }
-        Toggle("Use the same prompt", isOn: $shared).toggleStyle(.switch)
-        if shared {
-            TextField("Prompt", text: $prompt, axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder)
+        Toggle("Use the same prompt", isOn: $draft.shared).toggleStyle(.switch)
+        if draft.shared {
+            TextField("Prompt", text: $draft.prompt, axis: .vertical).lineLimit(3...8).workbenchField()
         }
-        ForEach($items) { $spec in
+        ForEach($draft.items) { $spec in
             VStack {
                 HStack {
-                    TextField("Branch suffix", text: $spec.name).textFieldStyle(.roundedBorder)
+                    TextField("Branch suffix", text: $spec.name).workbenchField()
                     Picker("Agent", selection: $spec.agent) {
                         Text("Codex").tag("codex")
                         Text("Claude Code").tag("claude")
                         Text("No Agent").tag("")
                     }.labelsHidden().fixedSize()
-                    Button("Delete", systemImage: "minus.circle") { items.removeAll { $0.id == spec.id } }
-                        .labelStyle(.iconOnly).disabled(items.count == 1)
+                    Button("Delete", systemImage: "minus.circle") { draft.items.removeAll { $0.id == spec.id } }
+                        .labelStyle(.iconOnly).disabled(draft.items.count == 1)
                 }
-                if !shared && !spec.agent.isEmpty {
-                    TextField("Prompt", text: $spec.prompt, axis: .vertical).lineLimit(2...8).textFieldStyle(
-                        .roundedBorder)
+                if !draft.shared && !spec.agent.isEmpty {
+                    TextField("Prompt", text: $spec.prompt, axis: .vertical).lineLimit(2...8).workbenchField()
                 }
-            }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+            }.padding(10).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
         }
         Button("Add Worktree", systemImage: "plus") {
-            items.append(.init(name: "option-\(items.count+1)", agent: "codex"))
+            draft.add()
         }
-        .disabled(items.count >= 4)
-        TextField("Test command after success (optional)", text: $tests, axis: .vertical).textFieldStyle(.roundedBorder)
+        .disabled(draft.items.count >= 4)
+        TextField("Test command after success (optional)", text: $draft.tests, axis: .vertical).workbenchField()
             .font(.body.monospaced())
     }
 
@@ -182,19 +198,24 @@ struct ParallelPanel: View {
                         .font(.callout).frame(minHeight: 34).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(
                     compare.contains(row.id) ? WorkspaceTheme.accent : Color.secondary)
-                Text(verbatim: row.branch).font(.headline).lineLimit(1)
+                Text(verbatim: row.branch).font(.headline).lineLimit(1).truncationMode(.middle).help(row.branch)
                 Spacer()
-                Text(row.status).foregroundStyle(row.phase == "error" ? .orange : WorkspaceTheme.accent)
+                Text(row.status).font(.caption.weight(.semibold))
+                    .foregroundStyle(row.phase == "error" ? .orange : WorkspaceTheme.accent)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(WorkspaceTheme.accent.opacity(0.1), in: Capsule())
                 Menu {
                     if row.busy {
                         Button("Stop Task", role: .destructive) { request = command("cancel", row) }
                     } else {
-                        Button("Run Tests") { request = command("test", row).merging(["tests": tests]) { _, v in v } }
-                            .disabled(tests.isEmpty)
+                        Button("Run Tests") {
+                            request = command("test", row).merging(["tests": draft.tests]) { _, v in v }
+                        }
+                        .disabled(draft.tests.isEmpty)
                         Button("Fast-Forward Merge") {
                             guard let summary, let ref = summary.expectedRef else { return }
                             request = command("merge", row).merging([
-                                "destination": summary.head, "expectedRef": ref, "branch": summary.branch
+                                "destination": summary.head, "expectedRef": ref, "branch": summary.branch,
                             ]) { _, v in v }
                         }.disabled(
                             summary?.expectedRef == nil || row.merged || row.changed != 0 || row.phase == "error"
@@ -208,7 +229,7 @@ struct ParallelPanel: View {
                 } label: {
                     Image(systemName: "ellipsis.circle").frame(width: 28, height: 32)
                 }
-                .menuStyle(.borderlessButton).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Task Options")
             }
             HStack {
                 if let agent = row.agent { Text(verbatim: agent.capitalized) }
@@ -230,17 +251,17 @@ struct ParallelPanel: View {
                         maxWidth: .infinity, alignment: .leading)
                 }
             }
-        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder private var comparison: some View {
         Divider()
         HStack {
-            TextField("Test command", text: $tests).textFieldStyle(.roundedBorder).font(.body.monospaced())
+            TextField("Test command", text: $draft.tests).workbenchField().font(.body.monospaced())
             Button("Compare Changes") { compareSelected() }
         }
         if !diffs.isEmpty {
-            TextField("Commit message", text: $commit).textFieldStyle(.roundedBorder)
+            TextField("Commit message", text: $draft.commit).workbenchField()
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(runs.filter { compare.contains($0.id) }) { row in
@@ -250,9 +271,10 @@ struct ParallelPanel: View {
                                     Text(verbatim: row.name).bold()
                                     Spacer()
                                     Button("Commit All") {
-                                        request = command("commit", row).merging(["message": commit, "tree": review.to])
-                                        { _, v in v }
-                                    }.disabled(commit.isEmpty || row.busy || row.changed == 0)
+                                        request = command("commit", row).merging([
+                                            "message": draft.commit, "tree": review.to,
+                                        ]) { _, v in v }
+                                    }.disabled(draft.commit.isEmpty || row.busy || row.changed == 0)
                                 }
                                 ForEach(review.files) { file in
                                     ReviewPatchRow(
@@ -304,15 +326,15 @@ struct ParallelPanel: View {
         perform { remote in
             if op["action"] == "create" {
                 let plan = Experiment.Plan(
-                    base: base,
-                    items: items.map { item in
+                    base: draft.base,
+                    items: draft.items.map { item in
                         var spec = item
-                        if shared { spec.prompt = prompt }
-                        spec.tests = tests
+                        if draft.shared { spec.prompt = draft.prompt }
+                        spec.tests = draft.tests
                         return spec
                     })
                 _ = try await remote.tool("createWorktrees", plan, as: WorkbenchResult.self)
-                creating = false
+                draft = .init()
             } else {
                 _ = try await remote.tool("runAction", op, as: WorkbenchResult.self)
                 if op["action"] == "merge" { await panel.desk.current?.active.refresh(reset: true) }

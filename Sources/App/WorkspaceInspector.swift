@@ -135,16 +135,16 @@ struct WorkspacePorts: View {
         VStack(spacing: 8) {
             HStack {
                 TextField("Port", text: $port)
-                    .textFieldStyle(.roundedBorder)
+                    .workbenchField()
                     .onSubmit { open() }
                     #if os(iOS)
                     .keyboardType(.numberPad)
                     #endif
                 Button("Open", systemImage: "arrow.right.circle", action: open)
-                    .disabled(UInt16(port) ?? 0 == 0)
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading)
+                    .disabled(UInt16(port) ?? 0 == 0).help("Open")
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading).help("Refresh")
             }
-            .labelStyle(.iconOnly).buttonStyle(.borderless).padding(.horizontal, 12)
+            .labelStyle(.iconOnly).buttonStyle(WorkbenchIconStyle()).padding(.horizontal, 12)
             ScrollView {
                 LazyVStack(spacing: 3) {
                     if let error = project.portalError { Text(error).font(.caption).foregroundStyle(.orange).padding() }
