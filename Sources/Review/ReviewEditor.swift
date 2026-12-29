@@ -409,7 +409,7 @@ struct ReviewEditor {
             if let pane, store.base == base, store.tabs.contains(ReviewTab(file)) {
                 store.positions[file, default: [:]][mode] = ReviewStore.Position(
                     y: pane.scrollY, highlight: pane.gutter.highlightedOffset,
-                    selection: pane.editor.isEditable ? pane.selection : nil)
+                    selection: pane.selection)
             }
             NotificationCenter.default.removeObserver(
                 self, name: NSTextStorage.didProcessEditingNotification, object: pane?.storage)
@@ -439,6 +439,10 @@ struct ReviewEditor {
                 c, selector: #selector(Coordinator.storageChanged(_:)),
                 name: NSTextStorage.didProcessEditingNotification, object: storage)
         }
+        store.capturePosition = { [weak pane] in
+            guard let pane else { return nil }
+            return ReviewStore.Position(y: pane.scrollY, highlight: pane.gutter.highlightedOffset, selection: pane.selection)
+        }
         pane.index(text)
         let file = store.file
         c.task = Task { [weak pane, weak c] in
@@ -446,10 +450,11 @@ struct ReviewEditor {
             guard !Task.isCancelled, let pane, let c else { return }
             if let position = store.positions[c.file]?[c.mode], c.lastJump == 0 {
                 let length = pane.storage?.length ?? 0
-                if pane.editor.isEditable, let range = position.selection,
-                   range.location != NSNotFound, NSMaxRange(range) <= length {
+                if let range = position.selection, (pane.editor.isEditable || range.length > 0),
+                   range.location >= 0, range.location <= length, range.length >= 0,
+                   range.length <= length - range.location {
                     pane.select(range)
-                } else if !pane.editor.isEditable, let offset = position.highlight, offset < length {
+                } else if !pane.editor.isEditable, let offset = position.highlight, offset >= 0, offset < length {
                     pane.gutter.highlightedOffset = offset
                 }
                 pane.restore(position.y)

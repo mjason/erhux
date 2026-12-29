@@ -25,121 +25,120 @@ enum WorkspaceSidebarTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Reusable wide-screen split container keeping the terminal shell visible when opening
-/// the file tree / ports sidebar or a side-by-side code/diff/web inspector.
-/// Narrow viewports (iPhone / compact windows) fall back to full-screen switching.
-struct WorkspaceSplitContainer<Sidebar: View, Terminal: View, Inspector: View>: View {
-    @Binding var showSidebar: Bool
-    @Binding var showInspector: Bool
-    @Binding var sidebarWidth: CGFloat
-    @Binding var inspectorRatio: CGFloat
-    @State private var dragStartSidebarWidth: CGFloat?
-    @State private var dragStartInspectorWidth: CGFloat?
+struct WorkspaceGeometry: Equatable {
+    var sidebar: CGFloat = 0
+    var terminal: CGFloat
+    var inspector: CGFloat = 0
+    var drawer = false
+    var coversTerminal = false
+    var drawerWithInspector = false
 
-    let minSplitWidth: CGFloat
+    init(width: CGFloat, cell: CGFloat, showSidebar: Bool, showInspector: Bool,
+         sidebarWidth: CGFloat, ratio: CGFloat, maximized: Bool) {
+        let minimum = max(440, cell * 60 + 22)  // 10 pt gutters on both sides, plus rounding
+        let canSplit = width >= minimum + 340
+        drawerWithInspector = width < minimum + 340 + 204
+        let wantsSidebar = showSidebar && !maximized
+        let preferred = min(max(sidebarWidth, 204), 380)
+        // Changing inspector visibility must never let the file list squeeze either pane.
+        let room = width - minimum - (showInspector ? 340 : 0)
+        drawer = wantsSidebar && (room < 204 || width < 880)
+        sidebar = !wantsSidebar ? 0 : drawer ? min(300, width * 0.86) : min(room, preferred)
+        let available = width - (drawer ? 0 : sidebar)
+        coversTerminal = showInspector && (!canSplit || maximized)
+        inspector = !showInspector ? 0 : coversTerminal ? width : min(available - minimum, max(340, available * ratio))
+        terminal = coversTerminal ? width : max(0, available - inspector)
+    }
+}
+
+struct WorkspaceSplitContainer<Sidebar: View, Terminal: View, Inspector: View>: View {
+    @Bindable var desk: WorkspaceDesk
+    let cell: CGFloat
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let terminal: () -> Terminal
     @ViewBuilder let inspector: () -> Inspector
 
-    init(
-        showSidebar: Binding<Bool>,
-        showInspector: Binding<Bool>,
-        sidebarWidth: Binding<CGFloat> = .constant(256),
-        inspectorRatio: Binding<CGFloat> = .constant(0.46),
-        minSplitWidth: CGFloat = 960,
-        @ViewBuilder sidebar: @escaping () -> Sidebar,
-        @ViewBuilder terminal: @escaping () -> Terminal,
-        @ViewBuilder inspector: @escaping () -> Inspector
-    ) {
-        _showSidebar = showSidebar
-        _showInspector = showInspector
-        _sidebarWidth = sidebarWidth
-        _inspectorRatio = inspectorRatio
-        self.minSplitWidth = minSplitWidth
-        self.sidebar = sidebar
-        self.terminal = terminal
-        self.inspector = inspector
-    }
-
     var body: some View {
         GeometryReader { geo in
-            let canSplit = geo.size.width >= minSplitWidth
-            if canSplit {
-                let clampedSidebar = min(max(sidebarWidth, 200), 380)
-                let remaining = geo.size.width - (showSidebar ? clampedSidebar + 1 : 0)
-                let clampedInspector = min(max(remaining * inspectorRatio, 320), remaining * 0.65)
-                HStack(spacing: 0) {
-                    if showSidebar {
-                        sidebar()
-                            .frame(width: clampedSidebar)
-                        splitHandle(
-                            onChanged: { translation in
-                                let base = dragStartSidebarWidth ?? clampedSidebar
-                                if dragStartSidebarWidth == nil { dragStartSidebarWidth = base }
-                                sidebarWidth = min(max(base + translation, 200), 380)
-                            },
-                            onEnded: { dragStartSidebarWidth = nil }
-                        )
-                    }
-
-                    terminal()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    if showInspector {
-                        splitHandle(
-                            onChanged: { translation in
-                                guard remaining > 0 else { return }
-                                let base = dragStartInspectorWidth ?? clampedInspector
-                                if dragStartInspectorWidth == nil { dragStartInspectorWidth = base }
-                                let next = (base - translation) / remaining
-                                inspectorRatio = min(max(next, 0.28), 0.65)
-                            },
-                            onEnded: { dragStartInspectorWidth = nil }
-                        )
-                        inspector()
-                            .frame(width: clampedInspector)
-                            .frame(maxHeight: .infinity)
+            let width = geo.size.width
+            let box = WorkspaceGeometry(width: width, cell: cell, showSidebar: desk.sidebar,
+                                        showInspector: desk.inspector, sidebarWidth: desk.sidebarWidth,
+                                        ratio: desk.ratio, maximized: desk.maximized)
+            ZStack(alignment: .leading) {
+                // Keep this subtree in place across rotations, split changes and overlays.
+                terminal()
+                    .frame(width: box.terminal, height: geo.size.height)
+                    .clipped()
+                    .opacity(box.coversTerminal ? 0 : 1)
+                    .allowsHitTesting(!box.coversTerminal)
+                    .accessibilityHidden(box.coversTerminal)
+                    .offset(x: box.drawer ? 0 : box.sidebar)
+                if box.inspector > 0 {
+                    inspector()
+                        .frame(width: box.inspector, height: geo.size.height)
+                        .clipped()
+                        .offset(x: width - box.inspector)
+                    if !box.coversTerminal {
+                        WorkspaceDivider(vertical: true, reset: { desk.ratio = 0.43 }) { distance in
+                            let total = box.inspector + box.terminal
+                            desk.ratio = min(0.68, max(0.22, (box.inspector - distance) / total))
+                        }.offset(x: width - box.inspector - 0.5)
                     }
                 }
-                .coordinateSpace(name: "workspaceSplit")
-            } else {
-                ZStack(alignment: .leading) {
-                    if showInspector {
-                        inspector()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        terminal()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if box.sidebar > 0 {
+                    if box.drawer {
+                        Color.black.opacity(0.38).onTapGesture { desk.sidebar = false }
                     }
-                    if showSidebar {
-                        Color.black.opacity(0.45)
-                            .ignoresSafeArea()
-                            .onTapGesture { showSidebar = false }
-                        sidebar()
-                            .frame(width: min(geo.size.width * 0.82, 300))
-                            .transition(.move(edge: .leading))
+                    sidebar().frame(width: box.sidebar, height: geo.size.height).clipped()
+                    if !box.drawer {
+                        WorkspaceDivider(vertical: true, reset: { desk.sidebarWidth = 224 }) {
+                            desk.sidebarWidth = min(380, max(204, box.sidebar + $0))
+                        }.offset(x: box.sidebar - 0.5)
                     }
                 }
             }
+            .frame(width: width, height: geo.size.height, alignment: .leading)
+            .onChange(of: box, initial: true) { _, value in
+                desk.drawer = value.drawer
+                desk.drawerWithInspector = value.drawerWithInspector
+                desk.covered = value.coversTerminal
+            }
         }
     }
+}
 
-    private func splitHandle(
-        onChanged: @escaping (CGFloat) -> Void,
-        onEnded: @escaping () -> Void
-    ) -> some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.10))
-            .frame(width: 1)
-            .overlay(
-                Color.clear
-                    .frame(width: 9)
+struct WorkspaceDivider: View {
+    let vertical: Bool
+    let reset: () -> Void
+    let commit: (CGFloat) -> Void
+    @GestureState private var drag: CGFloat = 0
+
+    var body: some View {
+        Rectangle().fill(.white.opacity(0.09))
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            .overlay {
+                Rectangle().fill(WorkspaceTheme.accent.opacity(drag == 0 ? 0 : 0.92))
+                    .frame(width: vertical ? 2 : nil, height: vertical ? nil : 2)
+                    .offset(x: vertical ? drag : 0, y: vertical ? 0 : drag)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                Color.clear.frame(width: vertical ? 14 : nil, height: vertical ? nil : 14)
                     .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .named("workspaceSplit"))
-                            .onChanged { value in onChanged(value.translation.width) }
-                            .onEnded { _ in onEnded() }
-                    )
-            )
+                    .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                        .updating($drag) { value, state, _ in
+                            state = vertical ? value.translation.width : value.translation.height
+                        }.onEnded { commit(vertical ? $0.translation.width : $0.translation.height) })
+                    .onTapGesture(count: 2, perform: reset)
+                    #if os(macOS)
+                    .onHover { inside in
+                        if inside { (vertical ? NSCursor.resizeLeftRight : .resizeUpDown).push() }
+                        else { NSCursor.pop() }
+                    }
+                    #endif
+            }
+            .accessibilityLabel("Resize Pane")
+            .accessibilityAdjustableAction { commit($0 == .increment ? 24 : -24) }
+            .zIndex(2)
     }
 }

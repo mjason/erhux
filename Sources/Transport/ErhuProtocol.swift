@@ -45,7 +45,7 @@ struct ErhuFrame: Sendable {
         case clipboardFileUpload = 26
         case workspace = 32
         case resume = 33
-        case spcAction = 34, metricsSubscription, metricsSample
+        case spcAction = 34, metricsSubscription, metricsSample, moveTab, renameTab, closeTab, taskInput
         case attachWithCapabilities = 27, readyWithCapabilities, statusSnapshot, selectTab, statusResult
     }
 

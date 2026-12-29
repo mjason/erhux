@@ -19,14 +19,39 @@ struct WorkspaceView: View {
     #endif
     @State private var session: TerminalSession
     @State private var serverID: UUID?
+    @State private var pendingTask: TaskRoute?
+    @State private var pendingRestore: (session: UUID, state: WorkspaceHandoff)?
+    @AppStorage("erhu.monitorSaved") private var monitorSaved = false
+    private struct SwitchRequest {
+        let server: SavedServer
+        let name: String
+        let reconnect: Bool
+    }
+    @State private var afterPicker: (() -> Void)?
+    @State private var pendingSwitch: SwitchRequest?
+    @State private var savingBeforeSwitch = false
     @State private var sheet: Sheet?
     @State private var didStart = false
     @State private var discovery: ErhuConnection?
     @State private var discoveryID = UUID()
     @State private var sessionList: SessionList?
     @State private var sessionError: String?
-    @State private var review: ReviewStore?
-    @State private var reviewing = false
+    @State private var desk = WorkspaceDesk()
+    private var focusedTerminal: TerminalSession {
+        if desk.splitTerminal.focusedSecond, let second = desk.splitTerminal.second { return second }
+        return session
+    }
+    private var review: ReviewStore? { desk.current?.active }
+    private var reviewing: Bool { desk.inspector && !desk.terminalFocus }
+    private var pauseKeys: Bool {
+        pendingSwitch != nil || savingBeforeSwitch || desk.tools.presented || voice.panelVisible || desk.pendingWeb != nil || desk.feedback.visible || sheet != nil || focusedTerminal.spcMenu != nil || showVoiceHistory || voice.showSettings ||
+        focusedTerminal.monitor?.pinned == false || review?.naming != nil
+    }
+    private var cellWidth: CGFloat {
+        let view = session.terminal
+        let cols = view.terminalDimensions.cols
+        return cols > 0 ? max(7, min(22, view.getOptimalFrameSize().width / CGFloat(cols))) : 11
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -55,12 +80,16 @@ struct WorkspaceView: View {
 
     private var server: SavedServer { catalog.server(serverID) ?? catalog.preferred }
 
-    #if os(macOS)
+    private var fileTabs: ReviewTabContext? {
+        guard reviewing, !pauseKeys, let review, !review.saving else { return nil }
+        return ReviewTabContext(tabs: review.tabs, current: review.currentTab, select: review.select)
+    }
+
     private var terminalTabs: TerminalTabContext? {
-        guard !reviewing, !voice.panelVisible, sheet == nil, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
+        let session = focusedTerminal
+        guard !reviewing, !pauseKeys, session.selectingTabID == nil, let snapshot = session.keyboardTabStatus else { return nil }
         return TerminalTabContext(session: session, snapshot: snapshot)
     }
-    #endif
 
     var body: some View {
         #if os(macOS)
@@ -72,12 +101,27 @@ struct WorkspaceView: View {
             terminalContent
         }
         #else
+        // Keep both the terminal and the inspector out of the voice editor's
+        // keyboard layout. The clear cover still shows their current contents.
+        let presentingDraft = voice.panelVisible
         NavigationStack {
             terminalContent
+                .ignoresSafeArea(presentingDraft ? .keyboard : [], edges: .bottom)
                 .navigationBarTitleDisplayMode(.inline)
+        }
+        .ignoresSafeArea(presentingDraft ? .keyboard : [], edges: .bottom)
+        .fullScreenCover(isPresented: Binding(
+            get: { presentingDraft }, set: { if !$0 && voice.phase == .editing { voice.minimize() } }
+        )) {
+            VoiceLayer(voice: voice, session: focusedTerminal)
+                .foregroundStyle(WorkspaceTheme.text)
+                .presentationBackground(.clear)
+                .preferredColorScheme(.dark)
+                .interactiveDismissDisabled()
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             session.sceneActive(phase == .active)
+            desk.splitTerminal.second?.sceneActive(phase == .active)
         }
         .onChange(of: session.windowState(serverID: serverID)) { _, window in
             if let window { savedWindow = try? JSONEncoder().encode(window) }
@@ -88,11 +132,6 @@ struct WorkspaceView: View {
             do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
             showRecoveryProgress = true
         }
-        .onChange(of: session.clientName) { _, client in
-            if !client.isEmpty, review?.remote.profile == session.profile {
-                review?.remote.client = client
-            }
-        }
         #endif
     }
 
@@ -101,45 +140,56 @@ struct WorkspaceView: View {
         return name.isEmpty || name == "main" ? server.displayName : "\(server.displayName) · \(name)"
     }
 
-    private func openReview(_ path: String? = nil) {
-        guard !reviewing, !voice.busy, !voice.panelVisible, session.state == .attached, let remote = session.reviewRemote else { return }
-        session.closeSPC()
-        session.closeMonitor()
-        if review?.remote.profile != remote.profile
-            || (review?.hasDrafts != true && review?.editing != true && review?.initialDirectory != remote.root)
-            || review?.remote.token != remote.token {
-            review = ReviewStore(remote: remote)
-        } else {
-            // Reconnects assign a new terminal ID. Keep the original project and any unsaved draft.
-            review?.remote.client = remote.client
+    private func openReview(_ target: TerminalLinkTarget? = nil, files: Bool = false, root: String? = nil) {
+        guard !voice.panelVisible, focusedTerminal.state == .attached else { return }
+        focusedTerminal.closeSPC()
+        focusedTerminal.closeMonitor()
+        if case .web(let url) = target {
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
+            return
         }
-        #if os(macOS)
-        session.terminal.window?.makeFirstResponder(nil)
-        #else
-        restoreKeyboard = session.terminal.isFirstResponder
-        _ = session.terminal.resignFirstResponder()
-        #endif
-        reviewing = true
-        if let review, !review.editing {
-            Task { await review.refresh(path: path, reset: true) }
+        if !files {
+            #if os(iOS)
+            restoreKeyboard = focusedTerminal.terminal.isFirstResponder
+            _ = focusedTerminal.terminal.resignFirstResponder()
+            #else
+            focusedTerminal.terminal.window?.makeFirstResponder(nil)
+            #endif
         }
+        Task { await desk.open(session: focusedTerminal, id: server.id, target: target, projectRoot: root, files: files) }
     }
 
-    private func closeReview() {
-        reviewing = false
-        updateProjectWords()
+    private func toggleFiles() {
+        if desk.sidebar && !desk.maximized { desk.sidebar = false; return }
+        if desk.current != nil {
+            desk.maximized = false
+            desk.sidebar = true
+        } else { openReview(files: true) }
+    }
+
+    private func toggleInspector() {
+        if desk.current == nil { openReview(); return }
+        desk.toggleInspector()
+        if !desk.inspector {
+            updateProjectWords()
+            Task { @MainActor in restoreTerminalFocus() }
+        }
     }
 
     private func updateProjectWords() {
         voice.projectWords = []
-        guard let directory = session.nativeStatus?.activeDirectory, !directory.isEmpty,
-              let profile = session.profile else { voice.context = nil; return }
+        guard let directory = focusedTerminal.nativeStatus?.activeDirectory, !directory.isEmpty,
+              let profile = focusedTerminal.profile else { voice.context = nil; return }
         let server = profile.endpoint
         if voice.context?.directory != directory || voice.context?.server != server {
             voice.context = VoiceContext(server: server, directory: directory)
         }
         let name = (directory as NSString).lastPathComponent
-        guard let review, review.remote.profile == session.profile,
+        guard let review, review.remote.profile == focusedTerminal.profile,
               review.initialDirectory == directory || review.project?.root == directory else {
             voice.projectWords = [name]
             return
@@ -152,13 +202,13 @@ struct WorkspaceView: View {
     }
 
     private var projectLookup: VoiceContext? {
-        guard learnVoice || projectHints, let profile = session.profile,
-              let cwd = session.nativeStatus?.activeDirectory, !cwd.isEmpty else { return nil }
+        guard learnVoice || projectHints, let profile = focusedTerminal.profile,
+              let cwd = focusedTerminal.nativeStatus?.activeDirectory, !cwd.isEmpty else { return nil }
         return VoiceContext(server: profile.endpoint, directory: cwd)
     }
 
     private func resolveVoiceProject() async {
-        guard let context = projectLookup, let remote = session.reviewRemote else { return }
+        guard let context = projectLookup, let remote = focusedTerminal.reviewRemote else { return }
         // Resolve just the root, without fetching any source or walking the file tree.
         do {
             try await Task.sleep(for: .milliseconds(350))
@@ -170,61 +220,165 @@ struct WorkspaceView: View {
     }
 
     private func restoreTerminalFocus() {
-        guard !reviewing, !voice.panelVisible, session.state == .attached, sheet == nil else { return }
+        guard !reviewing, !voice.panelVisible, focusedTerminal.state == .attached, sheet == nil else { return }
         #if os(macOS)
-        session.terminal.window?.makeFirstResponder(session.terminal)
+        focusedTerminal.terminal.window?.makeFirstResponder(focusedTerminal.terminal)
         #else
-        if restoreKeyboard { _ = session.terminal.becomeFirstResponder() }
+        if restoreKeyboard { _ = focusedTerminal.terminal.becomeFirstResponder() }
         #endif
     }
 
-    private var terminalStack: some View {
+    private var workspaceConnection: UUID? {
+        guard session.state == .attached, !session.clientName.isEmpty,
+              !session.usesExternalStatus || session.nativeStatus != nil else { return nil }
+        return session.connectionID
+    }
+
+    private var workspaceBindingKey: [String] {
+        let mate = desk.splitTerminal.second
+        return [workspaceConnection?.uuidString ?? "", session.clientName,
+                mate?.state == .attached ? mate?.clientName ?? "" : "",
+                desk.current?.id.uuidString ?? ""]
+    }
+
+    private var workspaceWatchKey: String {
+        [desk.current?.id.uuidString ?? "", review?.remote.client ?? "",
+         desk.owner(of: review?.remote.client)?.connectionID.uuidString ?? "",
+         scenePhase == .background ? "sleep" : ""].joined(separator: "|")
+    }
+
+    private var workspacePanels: some View {
         ZStack {
             WorkspaceTheme.windowBackground.ignoresSafeArea()
-            VStack(spacing: 0) {
-                #if os(macOS)
-                terminalPane
-                #else
-                terminalPane.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottom) {
-                        if voice.busy && !voice.panelVisible {
-                            VoiceRecordingBanner(voice: voice).padding(.bottom, 8)
-                        }
-                    }
-                if session.state == .attached { terminalKeys }
-                #endif
-                if session.state != .attached { status }
+            WorkspaceSplitContainer(desk: desk, cell: cellWidth) {
+                if let review {
+                    ReviewView(store: review, desk: desk, sidebarOnly: true).id(review.groupID)
+                }
+            } terminal: {
+                terminalColumn
+                    .simultaneousGesture(TapGesture().onEnded { desk.terminal() })
+            } inspector: {
+                if let project = desk.current { WorkspaceInspector(project: project, desk: desk).id(project.id) }
             }
-            #if os(macOS)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            #endif
-            .allowsHitTesting(!reviewing && !voice.panelVisible)
-            .accessibilityHidden(reviewing || voice.panelVisible)
-            if reviewing, let review {
-                ReviewView(store: review, close: closeReview)
-                    .allowsHitTesting(!voice.panelVisible)
-                    .accessibilityHidden(voice.panelVisible)
-                    .zIndex(1)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 7)))
-                    .onDisappear {
-                        // Restore focus after the editor/search field releases its responder.
-                        Task { @MainActor in restoreTerminalFocus() }
-                    }
+            .allowsHitTesting(!voice.panelVisible)
+            .accessibilityHidden(voice.panelVisible)
+            if let project = desk.current {
+                Color.clear.allowsHitTesting(false).modifier(TransferControls(transfer: project.transfer))
             }
         }
-        .overlay { VoiceLayer(voice: voice, session: session) }
+        .onChange(of: TaskInbox.shared.route, initial: true) { _, route in
+            if let route, scenePhase == .active { follow(route) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, let route = TaskInbox.shared.route { follow(route) }
+        }
+        .onChange(of: desk.handoffRequest?.id) { _, _ in
+            guard let state = desk.handoffRequest else { return }
+            desk.handoffRequest = nil
+            guard desk.switchState == .ready, !savingBeforeSwitch, voice.phase == .idle else {
+                desk.failure = String(localized: "Finish editing before switching sessions.")
+                return
+            }
+            pendingTask = nil
+            activate(server, sessionName: state.address.session)
+            pendingRestore = (session.id, state)
+        }
+        .task(id: taskPollID) { await observeTasks() }
+        .modifier(WorkbenchPresentation(desk: desk, session: focusedTerminal, serverID: server.id, voice: voice))
+        .sheet(item: $desk.pendingWeb, onDismiss: presentOperation) { request in
+            WebConsentSheet(request: request, desk: desk, serverID: server.id)
+        }
+        .sheet(isPresented: Binding(get: { desk.feedback.visible }, set: { desk.feedback.visible = $0 }), onDismiss: {
+            let source = desk.terminal(for: desk.feedback.target) ?? focusedTerminal
+            if desk.feedback.awaitingEditor, desk.feedback.target == source.voiceTarget {
+                desk.splitTerminal.focus(source === desk.splitTerminal.second, primary: session)
+            }
+            desk.feedback.finishDismissal(session: source, voice: voice)
+            presentOperation()
+        }) {
+            FeedbackSheet(board: desk.feedback, voice: voice, session: desk.terminal(for: desk.feedback.target) ?? focusedTerminal)
+        }
+        .onChange(of: pauseKeys, initial: true) { _, blocked in desk.shortcutsPaused = blocked }
+        .onChange(of: pauseKeys || reviewing, initial: true) { _, blocked in
+            session.terminalShortcutsPaused = blocked
+            desk.splitTerminal.second?.terminalShortcutsPaused = blocked
+        }
+        .task(id: workspaceWatchKey) {
+            guard #available(macOS 26, iOS 26, *), let project = desk.current,
+                  scenePhase != .background, desk.owner(of: project.active.remote.client) != nil,
+                  project.active.project?.canWatch == true else { return }
+            await project.watch()
+        }
+        .task(id: workspaceBindingKey) {
+            desk.primary = session
+            guard workspaceConnection != nil else { return }
+            await desk.reconnect(session, id: server.id)
+        }
+        .onChange(of: desk.current?.layout) { _, _ in desk.persist() }
+        .onChange(of: desk.covered) { _, covered in
+            if covered { desk.terminalFocus = false }
+        }
+        .onChange(of: reviewing) { _, active in
+            guard active else { return }
+            #if os(macOS)
+            if focusedTerminal.terminal.window?.firstResponder === focusedTerminal.terminal {
+                focusedTerminal.terminal.window?.makeFirstResponder(nil)
+            }
+            #else
+            if focusedTerminal.terminal.isFirstResponder {
+                restoreKeyboard = true
+                _ = focusedTerminal.terminal.resignFirstResponder()
+            }
+            #endif
+        }
+    }
+
+    private var guardedPanels: some View {
+        workspacePanels
+        .disabled(savingBeforeSwitch)
+        .overlay { if savingBeforeSwitch { ProgressView("Saving Changes…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
+        .alert("Save changes before switching?", isPresented: Binding(
+            get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } }
+        ), presenting: pendingSwitch) { request in
+            Button("Save All and Switch") {
+                let original = desk
+                savingBeforeSwitch = true
+                Task {
+                    defer { savingBeforeSwitch = false }
+                    guard await original.saveBeforeSwitch(), desk === original else { return }
+                    activate(request.server, sessionName: request.name, reconnect: request.reconnect)
+                }
+            }
+            Button("Discard and Switch", role: .destructive) {
+                activate(request.server, sessionName: request.name, reconnect: request.reconnect, discard: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text("Unsaved files in all projects will be closed.")
+            Text(verbatim: request.server.displayName + " · " + request.name)
+        }
+    }
+
+    private var terminalStack: some View {
+        guardedPanels
+        .alert("Workspace", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
+            Button("OK", role: .cancel) { desk.failure = nil }
+        } message: { Text(desk.failure ?? "") }
+        #if os(macOS)
+        .overlay { VoiceLayer(voice: voice, session: focusedTerminal) }
+        #endif
         .onAppear { voice.prepareMicrophone() }
         .onChange(of: voice.panelVisible) { _, visible in
             if visible {
-                session.closeSPC()
-                session.closeMonitor()
+                focusedTerminal.closeSPC()
+                focusedTerminal.closeMonitor()
                 #if os(macOS)
-                if session.terminal.window?.firstResponder === session.terminal {
-                    session.terminal.window?.makeFirstResponder(nil)
+                if focusedTerminal.terminal.window?.firstResponder === focusedTerminal.terminal {
+                    focusedTerminal.terminal.window?.makeFirstResponder(nil)
                 }
                 #else
-                restoreKeyboard = session.terminal.isFirstResponder
-                _ = session.terminal.resignFirstResponder()
+                restoreKeyboard = focusedTerminal.terminal.isFirstResponder
+                _ = focusedTerminal.terminal.resignFirstResponder()
                 #endif
             } else {
                 Task { @MainActor in restoreTerminalFocus() }
@@ -232,23 +386,25 @@ struct WorkspaceView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                session.closeSPC()
-                if phase == .background || session.monitor?.pinned == false { session.closeMonitor() }
+                session.followUps.pause()
+                desk.splitTerminal.second?.followUps.pause()
+                focusedTerminal.closeSPC()
+                if phase == .background || focusedTerminal.monitor?.pinned == false { focusedTerminal.closeMonitor() }
                 voice.interrupt()
             }
         }
-        .onChange(of: session.voiceTarget) { _, _ in voice.interrupt(); updateProjectWords() }
-        .onChange(of: session.nativeStatus?.activeDirectory, initial: true) { _, _ in updateProjectWords() }
+        .onChange(of: focusedTerminal.voiceTarget) { _, _ in voice.interrupt(); updateProjectWords() }
+        .onChange(of: focusedTerminal.nativeStatus?.activeDirectory, initial: true) { _, _ in updateProjectWords() }
         .task(id: projectLookup) { await resolveVoiceProject() }
-        .sheet(isPresented: $showVoiceHistory) { VoiceHistoryView(voice: voice, session: session) }
-        .onChange(of: sheet?.id) { _, id in if id != nil { session.closeSPC(); session.closeMonitor(); voice.interrupt() } }
+        .sheet(isPresented: $showVoiceHistory) { VoiceHistoryView(voice: voice, session: focusedTerminal) }
+        .onChange(of: sheet?.id) { _, id in if id != nil { focusedTerminal.closeSPC(); focusedTerminal.closeMonitor(); voice.interrupt() } }
         #if os(macOS)
         .background(VoiceKeyMonitor(handle: handleVoiceKey))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { event in
-            if let window = event.object as? NSWindow, window === session.terminal.window { session.closeSPC(); voice.interrupt() }
+            if let window = event.object as? NSWindow, window === focusedTerminal.terminal.window { focusedTerminal.closeSPC(); voice.interrupt() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
-            if let window = event.object as? NSWindow, window === session.terminal.window { voiceShortcut = .current }
+            if let window = event.object as? NSWindow, window === focusedTerminal.terminal.window { voiceShortcut = .current }
         }
         .onChange(of: voice.showSettings) { _, show in
             guard show else { return }
@@ -275,18 +431,53 @@ struct WorkspaceView: View {
 
     private var terminalToolbar: some View {
         Group { terminalStack }
-        .animation(.easeInOut(duration: reduceMotion ? 0.1 : 0.2), value: reviewing)
-        .onChange(of: session.reviewPath) { _, path in
-            if let path { session.reviewPath = nil; openReview(path) }
+        .onChange(of: session.nativeStatus) { old, current in
+            if let restore = pendingRestore, restore.session == session.id, current?.session == restore.state.address.session {
+                pendingRestore = nil
+                let panel = WorkbenchPanel(desk: desk, session: session, serverID: server.id, voice: voice)
+                Task {
+                    do { try await restore.state.restore(panel) }
+                    catch { panel.desk.failure = error.localizedDescription }
+                }
+            }
+            if let pendingTask, current?.session == pendingTask.address.session { finishJump(pendingTask) }
+            if let current, let id = current.activeTabID,
+               old?.activeTabID != id || old?.session != current.session || old?.version.epoch != current.version.epoch {
+                desk.tools.remember(.terminal(current.session, current.version.epoch, id))
+            }
         }
-        .navigationTitle(reviewing ? "" : workspaceTitle)
+        .onChange(of: session.pendingLink) { _, link in
+            if let link { session.pendingLink = nil; openReview(link.target) }
+        }
+        .navigationTitle(workspaceTitle)
         .toolbar {
+            if session.state == .attached || desk.current != nil {
+                ToolbarItem(placement: .navigation) {
+                    Button("File Explorer", systemImage: "sidebar.left", action: toggleFiles)
+                        .labelStyle(.iconOnly).tint(desk.sidebar ? WorkspaceTheme.accent : nil)
+                        .keyboardShortcut("b", modifiers: .command).help("File Explorer")
+                        .disabled(desk.busy)
+                }
+                ToolbarItem(placement: .navigation) {
+                    Button("Quick Open", systemImage: "magnifyingglass") { desk.tools.show(.open) }
+                        .labelStyle(.iconOnly).help("Quick Open")
+                }
+                ToolbarItem(placement: .navigation) {
+                    WorkspaceTasks(desk: desk)
+                }
+                if !focusedTerminal.followUps.items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Follow-up Queue", systemImage: "text.badge.plus") { desk.tools.show(.drafts) }
+                            .labelStyle(.iconOnly).help("Follow-up Queue")
+                    }
+                }
+            }
             if voice.phase == .minimized && (reviewing || session.keyboardTabStatus == nil) {
                 ToolbarItem(placement: .primaryAction) {
                     VoiceRestoreButton(voice: voice, compact: true)
                 }
             }
-            if !reviewing, session.state == .attached, let path = session.nativeStatus?.activeDirectory {
+            if session.state == .attached, let path = focusedTerminal.nativeStatus?.activeDirectory {
                 let title = ToolbarItem(placement: .principal) {
                     DirectoryTitle(workspace: workspaceTitle, path: path)
                 }
@@ -301,7 +492,7 @@ struct WorkspaceView: View {
                 #endif
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                if !reviewing, session.state == .attached {
+                if !desk.covered, session.state == .attached {
                     Button {
                         confirmsTakeover = true
                     } label: {
@@ -322,10 +513,15 @@ struct WorkspaceView: View {
                         Text("Other remote clients will be disconnected from this session. Running programs will keep working.")
                     }
                 }
-                if !reviewing { serverMenu }
+                if !desk.feedback.items.isEmpty {
+                    Button { desk.feedback.visible = true } label: {
+                        Label("Review Notes", systemImage: "text.bubble.fill")
+                    }.help("Review Notes")
+                }
+                if !desk.covered { serverMenu }
             }
-            if !reviewing, session.state == .attached {
-                ReviewSwitchItem(reviewing: false) { openReview() }
+            if session.state == .attached || desk.current != nil {
+                ReviewSwitchItem(reviewing: desk.inspector, disabled: desk.busy, action: toggleInspector)
             }
         }
     }
@@ -353,8 +549,10 @@ struct WorkspaceView: View {
         } message: {
             Text(session.tabSelectionError ?? "")
         }
-        #if os(macOS)
         .focusedSceneValue(\.terminalTabs, terminalTabs)
+        .focusedSceneValue(\.reviewTabs, fileTabs)
+        #if os(macOS)
+        .background(ReviewTabKeys(tabs: fileTabs))
         #endif
         .alert("Couldn’t Paste Attachment", isPresented: Binding(
             get: { session.attachmentPasteError != nil },
@@ -371,6 +569,10 @@ struct WorkspaceView: View {
         .preferredColorScheme(.dark)
         .sheet(item: $sheet, onDismiss: {
             cancelDiscovery()
+            if let action = afterPicker {
+                afterPicker = nil
+                action()
+            }
             presentOperation()
         }) { sheet in
             switch sheet {
@@ -391,7 +593,10 @@ struct WorkspaceView: View {
                     #endif
             }
         }
-        .onChange(of: session.operations.first?.id) { presentOperation() }
+        .onChange(of: operationIDs) { _, _ in presentOperation() }
+        .onChange(of: desk.tools.presented || voice.panelVisible || pendingSwitch != nil || savingBeforeSwitch) { _, busy in
+            if !busy { presentOperation() }
+        }
         .task {
             // The unit-test host must not query a saved server or its keychain credentials.
             guard !didStart, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
@@ -416,15 +621,45 @@ struct WorkspaceView: View {
             }
         }
         .onDisappear {
+            desk.persist()
             voice.interrupt()
             cancelDiscovery()
+            desk.splitTerminal.close()
             #if os(macOS)
             session.close()
             #endif
         }
     }
 
+    private var terminalColumn: some View {
+        VStack(spacing: 0) {
+            #if os(macOS)
+            terminalPane
+            #else
+            terminalPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if voice.busy && !voice.panelVisible {
+                        VoiceRecordingBanner(voice: voice).padding(.bottom, 8)
+                    }
+                }
+            if session.state == .attached { terminalKeys }
+            #endif
+            if session.state != .attached { status }
+        }
+        #if os(macOS)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #endif
+    }
+
     private var terminalPane: some View {
+        TerminalPairView(pair: desk.splitTerminal, primary: session) {
+            terminalBody(session, primary: true)
+        } other: { other in
+            terminalBody(other, primary: false)
+        }
+    }
+
+    private func terminalBody(_ session: TerminalSession, primary: Bool) -> some View {
         ZStack {
             VStack(spacing: 0) {
                 TerminalSurface(terminal: session.terminal)
@@ -439,8 +674,10 @@ struct WorkspaceView: View {
                         .frame(height: 28)
                         #endif
                         .overlay {
-                            if let snapshot = session.nativeStatus {
-                                NativeTerminalStatusBar(snapshot: snapshot, session: session, voice: voice)
+                            if let snapshot = session.keyboardTabStatus {
+                                NativeTerminalStatusBar(snapshot: snapshot, session: session, voice: voice, split: { id, below in
+                                    desk.splitTerminal.open(id, below: below, primary: self.session)
+                                })
                             }
                         }
                         #if os(macOS)
@@ -467,9 +704,9 @@ struct WorkspaceView: View {
                         .transition(.opacity)
                 }
             }
-            if session.state.canConnect {
+            if primary && session.state.canConnect {
                 connectCard
-            } else if session.state == .connecting {
+            } else if primary && session.state == .connecting {
                 ProgressView(session.statusLabel + "…")
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
@@ -483,8 +720,9 @@ struct WorkspaceView: View {
 
     #if os(macOS)
     private func handleVoiceKey(_ event: NSEvent) -> Bool {
+        let session = focusedTerminal
         guard sheet == nil, !voice.showSettings, !showVoiceHistory else { return false }
-        let enabled = voice.panelVisible || (!reviewing && session.terminal.window?.firstResponder === session.terminal)
+        let enabled = voice.panelVisible || (session.terminal.window?.firstResponder === session.terminal)
         return voice.handleKey(event, shortcut: voiceShortcut, enabled: enabled, target: session.voiceTarget)
     }
     #endif
@@ -605,7 +843,7 @@ struct WorkspaceView: View {
 
     #if os(iOS)
     private var terminalKeys: some View {
-        TerminalKeyBar(session: session, voice: voice)
+        TerminalKeyBar(session: focusedTerminal, voice: voice)
     }
     #endif
 
@@ -620,8 +858,8 @@ struct WorkspaceView: View {
                     } else {
                         List(list.sessions, id: \.self) { name in
                             Button {
+                                afterPicker = { openFromMenu(server, session: name) }
                                 sheet = nil
-                                openFromMenu(server, session: name)
                             } label: {
                                 HStack {
                                     Label(name, systemImage: "terminal")
@@ -650,7 +888,12 @@ struct WorkspaceView: View {
     }
 
     private func chooseFromPicker(_ choice: SavedServer, edited: Bool) {
+        // Present the unsaved-files alert only after the picker has gone away.
+        afterPicker = { openAfterPicker(choice, edited: edited) }
         sheet = nil
+    }
+
+    private func openAfterPicker(_ choice: SavedServer, edited: Bool) {
         #if os(macOS)
         if session.state == .attached, choice.id != serverID {
             openFromMenu(choice)
@@ -668,11 +911,100 @@ struct WorkspaceView: View {
         #endif
     }
 
-    private func activate(_ choice: SavedServer, sessionName: String, reconnect: Bool = false) {
+    private var taskPollID: String {
+        let inbox = TaskInbox.shared
+        return [server.id.uuidString, session.clientName, String(monitorSaved), String(inbox.refresh), catalog.servers.map(\.id.uuidString).joined(),
+                scenePhase == .background ? "-" : "+", session.state == .attached ? "+" : "-",
+                desk.tools.presented ? desk.tools.page.id : ""].joined(separator: "|")
+    }
+
+    private func observeTasks() async {
+        guard scenePhase != .background, session.state == .attached else { return }
+        let inbox = TaskInbox.shared
+        let scope = monitorSaved ? catalog.servers : [server]
+        let observer = UUID()
+        inbox.subscribe(observer, to: Set(scope.map(\.id)))
+        defer { inbox.unsubscribe(observer) }
+        let sources = scope.compactMap { host -> (UUID, ReviewRemote)? in
+            guard let remote = catalog.inspectRemote(host.id, current: server.id, using: session) else { return nil }
+            return (host.id, remote)
+        }
+        while !Task.isCancelled {
+            await withTaskGroup(of: Void.self) { group in
+                for (id, remote) in sources { group.addTask { await inbox.fetch(id, remote) } }
+                await group.waitForAll()
+            }
+            try? await Task.sleep(for: .seconds(desk.tools.presented && desk.tools.page == .tasks ? 3 : 10))
+        }
+    }
+
+    private func follow(_ route: TaskRoute) {
+        guard TaskInbox.shared.route == route else { return }
+        TaskInbox.shared.route = nil
+        guard let host = catalog.server(route.server) else { return }
+        if server.id == host.id, session.nativeStatus?.session == route.address.session {
+            finishJump(route)
+            return
+        }
+        guard desk.switchState == .ready, !savingBeforeSwitch, !voice.panelVisible else {
+            desk.failure = String(localized: "Finish editing before switching sessions.")
+            return
+        }
+        pendingTask = route
+        activate(host, sessionName: route.address.session)
+    }
+
+    private func finishJump(_ route: TaskRoute) {
+        pendingTask = nil
+        guard let remote = session.reviewRemote, let snapshot = session.nativeStatus,
+              route.server == server.id, route.address.session == snapshot.session,
+              snapshot.tabs.contains(where: { $0.id == route.address.tab }) else {
+            desk.failure = String(localized: "Task no longer available")
+            return
+        }
+        Task { [weak current = session] in
+            do {
+                let task = try await remote.tool("taskDetail", route.address, as: TerminalTask.self)
+                guard task.address == route.address, session === current,
+                      session.nativeStatus?.version.epoch == snapshot.version.epoch else { return }
+                TaskInbox.shared.settings[route.id, default: .init()].seen = task.event
+                desk.terminal()
+                if let mate = desk.splitTerminal.second, mate.nativeStatus?.activeTabID == task.tab {
+                    desk.splitTerminal.focus(true, primary: session)
+                    #if os(macOS)
+                    mate.terminal.window?.makeFirstResponder(mate.terminal)
+                    #endif
+                } else {
+                    desk.splitTerminal.focus(false, primary: session)
+                    session.selectTab(task.tab, epoch: snapshot.version.epoch)
+                }
+            } catch { desk.failure = String(localized: "Task no longer available") }
+        }
+    }
+
+    private func activate(_ choice: SavedServer, sessionName: String, reconnect: Bool = false, discard: Bool = false) {
         if reconnect || serverID != choice.id || session.name != sessionName ||
             (session.profile != nil && session.profile != choice.profile) {
+            switch desk.switchState {
+            case .detached:
+                desk.failure = String(localized: "Close separate editor windows before switching sessions.")
+                return
+            case .saving:
+                desk.failure = String(localized: "Wait for files to finish saving before switching sessions.")
+                return
+            case .drafts where !discard:
+                pendingSwitch = SwitchRequest(server: choice, name: sessionName, reconnect: reconnect)
+                return
+            default: break
+            }
+            pendingRestore = nil
             session.close()
+            desk.persist()
+            desk.splitTerminal.close()
+            desk = WorkspaceDesk()
+            let queue = session.followUps
             session = TerminalSession(name: sessionName)
+            session.followUps = queue
         }
         serverID = choice.id
         #if os(macOS)
@@ -729,9 +1061,19 @@ struct WorkspaceView: View {
         }
     }
 
+    private var operationIDs: [UUID?] { [session.operations.first?.id, desk.splitTerminal.second?.operations.first?.id] }
+
     private func presentOperation() {
-        guard sheet == nil, let operation = session.dequeueOperation() else { return }
-        sheet = .operation(operation)
+        guard sheet == nil, pendingSwitch == nil, !savingBeforeSwitch, desk.pendingWeb == nil, !desk.feedback.visible, !desk.tools.presented,
+              !voice.panelVisible else { return }
+        while let (source, operation) = desk.nextOperation() {
+            if operation.offer.action != .web {
+                sheet = .operation(operation)
+                return
+            }
+            desk.receiveWeb(operation, session: source)
+            if desk.pendingWeb != nil { return }
+        }
     }
 
     private func cancelDiscovery() {

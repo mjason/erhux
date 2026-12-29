@@ -192,7 +192,7 @@ targets:
   ErhuXiOSTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [iOSTests, Tests/VoiceLibraryTests.swift]
+    sources: [iOSTests, Tests/VoiceLibraryTests.swift, Tests/WorkspaceTests.swift, Tests/WorkbenchTests.swift]
     dependencies:
       - target: ErhuX-iOS
     settings:

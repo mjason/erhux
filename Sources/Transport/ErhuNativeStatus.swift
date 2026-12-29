@@ -10,7 +10,9 @@ struct ErhuCapabilities: OptionSet, Sendable {
     static let nativeMetrics = Self(rawValue: 1 << 4)
     static let externalStatus = Self(rawValue: 1 << 5)
 
-    static let nativeUI: Self = [.nativeStatus, .nativeSPC, .nativeMetrics, .externalStatus]
+    static let tabActions = Self(rawValue: 1 << 6)
+    static let taskInput = Self(rawValue: 1 << 7)
+    static let nativeUI: Self = [.nativeStatus, .nativeSPC, .nativeMetrics, .externalStatus, .tabActions, .taskInput]
 
     var usesExternalStatus: Bool { contains([.nativeStatus, .externalStatus]) }
 }
@@ -101,6 +103,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
     let metrics: String?
     var tabs: [Tab]
     var spc: NativeSPC?
+    var canMoveTab = false
 
     // Session switches publish an empty snapshot before the new tabs arrive.
     var hasTabs: Bool { !session.isEmpty && !tabs.isEmpty }
@@ -143,7 +146,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
                 guard var current = assembly, current.nextPart == part.index, current.parts == part.parts,
                       current.snapshot.version == snapshot.version, current.snapshot.session == snapshot.session,
                       current.snapshot.activeTabID == snapshot.activeTabID,
-                      current.snapshot.metrics == snapshot.metrics else {
+                      current.snapshot.canMoveTab == snapshot.canMoveTab, current.snapshot.metrics == snapshot.metrics else {
                     throw ErhuError.invalidFrame
                 }
                 current.snapshot.tabs.append(contentsOf: snapshot.tabs)
@@ -165,7 +168,7 @@ struct NativeStatusSnapshot: Equatable, Sendable {
         let parts: Int
 
         private enum CodingKeys: String, CodingKey {
-            case epoch, revision, part, parts, session, activeTabId, metrics, tabs, spcPane, spc
+            case epoch, revision, part, parts, session, activeTabId, metrics, tabs, spcPane, spc, canMoveTab
         }
 
         init(from decoder: Decoder) throws {
@@ -181,7 +184,8 @@ struct NativeStatusSnapshot: Equatable, Sendable {
                                             activeTabID: activeID.flatMap(UInt64.init), metrics: metrics, tabs: tabs,
                                             spc: NativeSPC(epoch: version.epoch, tab: activeID.flatMap(UInt64.init),
                                                            pane: try? fields.decode(UInt32.self, forKey: .spcPane),
-                                                           paths: try? fields.decode([String].self, forKey: .spc)))
+                                                           paths: try? fields.decode([String].self, forKey: .spc)),
+                                            canMoveTab: try fields.decodeIfPresent(Bool.self, forKey: .canMoveTab) ?? false)
             index = try fields.decode(Int.self, forKey: .part)
             parts = try fields.decode(Int.self, forKey: .parts)
         }
@@ -209,6 +213,63 @@ struct NativeStatusResult: Decodable, Sendable {
 
     let requestId: UInt32
     let status: Status
+}
+
+/// The screen thread checks this target again just before writing to the PTY.
+struct TaskInput: Encodable, Sendable {
+    let instance: String
+    let pane: UInt32
+    let cwd, process, text: String
+    let bracketed: Bool
+    let generation, ended: UInt64?
+
+    init?(_ row: TerminalTask, text: String, bracketed: Bool, command: ShellBlock? = nil) {
+        guard let cwd = row.cwd, let process = row.process, row.single == true else { return nil }
+        if let command {
+            guard command.ended != nil, command.canRepeat(in: row), command.command == text, !bracketed else { return nil }
+        } else {
+            guard row.generation != nil, row.activity?.state == .done, FollowUpQueue.agent(process) else { return nil }
+        }
+        self.instance = row.instance
+        self.pane = row.pane
+        self.process = process
+        self.cwd = cwd
+        self.text = text
+        self.bracketed = bracketed
+        self.generation = command == nil ? row.generation : nil
+        self.ended = command?.ended
+    }
+
+    func frame(requestID: UInt32, epoch: UInt64, tab: UInt64) -> ErhuFrame? {
+        var payload = ErhuFrame.selectTab(requestID: requestID, epoch: epoch, tabID: tab).payload
+        guard let body = try? JSONEncoder().encode(self), body.count + payload.count <= ErhuFrame.maxPayload else { return nil }
+        payload.append(body)
+        return ErhuFrame(kind: .taskInput, payload: payload)
+    }
+}
+
+enum TerminalTabAction: Sendable {
+    case move(anchor: UInt64, after: Bool)
+    case rename(String)
+    case close
+
+    func frame(requestID: UInt32, epoch: UInt64, tab: UInt64) -> ErhuFrame? {
+        var data = ErhuFrame.selectTab(requestID: requestID, epoch: epoch, tabID: tab).payload
+        switch self {
+        case .move(let anchor, let after):
+            guard anchor != tab else { return nil }
+            withUnsafeBytes(of: anchor.bigEndian) { data.append(contentsOf: $0) }
+            data.append(after ? 1 : 0)
+            return ErhuFrame(kind: .moveTab, payload: data)
+        case .rename(let name):
+            let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.unicodeScalars.count <= 256,
+                  text.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            data.append(contentsOf: text.utf8)
+            return ErhuFrame(kind: .renameTab, payload: data)
+        case .close: return ErhuFrame(kind: .closeTab, payload: data)
+        }
+    }
 }
 
 extension ErhuFrame {

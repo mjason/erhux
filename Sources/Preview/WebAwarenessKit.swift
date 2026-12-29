@@ -59,6 +59,8 @@ struct WebDesignAnnotation: Identifiable, Codable, Equatable, Sendable {
 
 /// Query sent from the remote `erhu-web` CLI over a server-initiated `Offer(action: .web)` stream.
 struct WebAgentQuery: Decodable, Sendable {
+    let session: String?
+    let pane: UInt32?
     let cmd: String
     let selector: String?
     let script: String?
@@ -73,12 +75,13 @@ enum WebAwarenessKit {
     /// Formats Design Mode annotations into a concise, high-signal prompt for Claude Code / Codex.
     /// Set `includePageDetails` to `true` to also attach HTML snippets and computed CSS.
     static func formatForTerminal(
-        annotations: [WebDesignAnnotation], includePageDetails: Bool = false
+        annotations: [WebDesignAnnotation], includePageDetails: Bool = false, numbered: Bool = true
     ) -> String {
         var lines: [String] = []
         for (index, item) in annotations.enumerated() {
             var block: [String] = []
-            block.append("[\(index + 1)] \(item.label) (\(item.selector))")
+            let prefix = numbered ? "[\(index + 1)] " : ""
+            block.append("\(prefix)\(item.label) (\(item.selector))")
             block.append("URL: \(item.url)")
             if let source = item.sourceHint, !source.isEmpty {
                 block.append("Source: \(source)")
@@ -229,8 +232,9 @@ enum WebAwarenessKit {
             paint(current);
           };
           const onClick = (e) => {
+            if (!current || e.pointerType === 'touch') current = document.elementFromPoint(e.clientX, e.clientY);
             if (!current) return;
-            e.preventDefault(); e.stopPropagation();
+            e.preventDefault(); e.stopImmediatePropagation();
             const r = current.getBoundingClientRect();
             const cs = getComputedStyle(current);
             const styles = {};
@@ -242,10 +246,10 @@ enum WebAwarenessKit {
               url: location.href,
               label: current.tagName.toLowerCase(),
               selector: cssSelector(current),
-              textSnippet: (current.innerText || '').trim().slice(0, 120),
+              textSnippet: current.closest('input,textarea,select,[contenteditable]') ? '' : (current.innerText || '').trim().slice(0, 120),
               sourceHint: hint.sourceHint,
               componentName: hint.componentName,
-              htmlSnippet: current.outerHTML.slice(0, 600),
+              rect: [r.x,r.y,r.width,r.height,innerWidth,innerHeight],
               computedStyles: styles,
               bounds: `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`
             });

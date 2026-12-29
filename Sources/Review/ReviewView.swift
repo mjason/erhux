@@ -3,8 +3,13 @@ import SwiftUI
 
 struct ReviewView: View {
     @Bindable var store: ReviewStore
-    let close: () -> Void
-    @State private var sidebar: Bool?
+    let desk: WorkspaceDesk
+    var sidebarOnly = false
+    var standalone = false
+    private var handlesAlerts: Bool { standalone || (sidebarOnly ? !desk.inspector : true) }
+    private var focused: Bool {
+        standalone || (!sidebarOnly && !desk.terminalFocus && desk.current?.active === store && !desk.shortcutsPaused)
+    }
     @State private var search = ""
     @State private var finding = false
     @State private var jump: NSRange?
@@ -17,7 +22,6 @@ struct ReviewView: View {
     @State private var deletion: ReviewNode?
     @State private var checkpoint = false
     @State private var width: CGFloat = .infinity
-    @State private var focus = false
     @State private var autoRefresh = false
     @State private var filter = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,112 +39,35 @@ struct ReviewView: View {
             .contentShape(Rectangle())
     }
 
-    private var modeControl: some View {
-        ReviewSegments(
-            values: store.modes, selection: Binding(get: { store.mode }, set: store.show),
-            symbol: { mode in
-                switch mode {
-                case .source: "chevron.left.forwardslash.chevron.right"
-                case .preview: "eye"
-                case .diff: "plus.forwardslash.minus"
-                }
-            },
-            title: { $0.title }
-        )
-        .frame(width: CGFloat(store.modes.count) * (ReviewMetrics.hit + 8) + 6)
-    }
-
-    @ToolbarContentBuilder
-    private func controls(shown: Bool) -> some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            if focus {
-                Button("Exit Focus Mode", systemImage: "arrow.down.right.and.arrow.up.left") { focus = false }
-                    .labelStyle(.iconOnly).help("Exit Focus Mode")
-            } else {
-                Button("File Explorer", systemImage: "sidebar.left") { sidebar = !shown }
-                    .labelStyle(.iconOnly).tint(shown ? ReviewMetrics.accent : nil).help("File Explorer")
-            }
-        }
-        if !store.editing && !store.file.isEmpty && store.modes.count > 1 {
-            let modes = ToolbarItem(placement: .principal) { modeControl }
-            if #available(macOS 26, iOS 26, *) {
-                modes.sharedBackgroundVisibility(.hidden)
-            } else {
-                modes
-            }
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            if store.editing {
-                Button("Cancel", systemImage: "xmark") {
-                    finishInput()
-                    if store.draft != store.source { discard = true } else { cancelEdit() }
-                }.labelStyle(.iconOnly).help("Cancel Editing").disabled(store.saving)
-                Button("Save", systemImage: "checkmark") {
-                    finishInput()
-                    Task { await store.save() }
-                }.labelStyle(.iconOnly).keyboardShortcut("s").help("Save").disabled(store.saving)
-            } else if !focus {
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh(reset: true) } }
-                    .labelStyle(.iconOnly).help("Refresh")
-                options
-            }
-        }
-        ReviewSwitchItem(reviewing: true, disabled: store.saving) {
-            finishInput()
-            close()
-        }
-    }
-
     private var workspace: some View {
         GeometryReader { geo in
-            let wide = geo.size.width >= 840
-            let shown = !focus && (sidebar ?? wide)
-            ZStack(alignment: .leading) {
-                HStack(spacing: 0) {
-                    if shown && wide {
-                        tree(wide)
-                    }
-                    document(availableWidth: geo.size.width - (shown && wide ? 268 : 0)).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if shown && !wide {
-                    Color.black.opacity(0.48).onTapGesture { sidebar = false }
-                    tree(wide).transition(reduceMotion ? .opacity : .move(edge: .leading))
-                }
+            if sidebarOnly {
+                tree(!desk.drawer)
+            } else {
+                document(availableWidth: geo.size.width).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: shown)
-            .toolbar { controls(shown: shown) }
-            .onChange(of: wide) { sidebar = nil }
         }
-        .background(Color(white: 0.075).ignoresSafeArea())
+        .background(Color(white: 0.075))
         .foregroundStyle(.primary).preferredColorScheme(.dark)
         .onChange(of: search) { jump = nil }
         .onChange(of: store.currentTab) {
-            if store.currentTab == nil { sidebar = true }
             jump = nil
             finding = false
             autoRefresh = false
             width = .infinity
         }
         .onChange(of: store.revision) { if jump != nil { jump = nil } }
+        .onChange(of: store.jumpSerial, initial: true) { _, _ in
+            if let range = store.linkedRange { jump = range; jumpID += 1 }
+        }
     }
-
-    #if os(macOS)
-    private var tabContext: ReviewTabContext? {
-        guard !store.saving else { return nil }
-        return ReviewTabContext(tabs: store.tabs, current: store.currentTab, select: selectTab)
-    }
-    #endif
 
     var body: some View {
         workspace
         .disabled(store.saving)
-        #if os(macOS)
-        .focusedSceneValue(\.reviewTabs, tabContext)
-        .background(ReviewTabKeys(tabs: tabContext))
-        #endif
         .alert(
             "Code Review",
-            isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
+            isPresented: Binding(get: { handlesAlerts && store.error != nil }, set: { if !$0 { store.error = nil } })
         ) {
             Button("OK") { store.error = nil }
         } message: {
@@ -161,7 +88,7 @@ struct ReviewView: View {
         }
         .alert(
             store.naming?.title ?? "",
-            isPresented: Binding(get: { store.naming != nil }, set: { if !$0 { store.naming = nil } }),
+            isPresented: Binding(get: { handlesAlerts && store.naming != nil }, set: { if !$0 { store.naming = nil } }),
             presenting: store.naming
         ) { action in
             TextField("Name", text: $store.proposedName)
@@ -185,13 +112,12 @@ struct ReviewView: View {
             TextField("Port", text: $port)
             Button("Open") {
                 if let p = UInt16(port), p > 0 {
-                    store.dev(p)
-                    sidebar = false
+                    store.workspace?.openPort(p)
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Only local ports allowed by the server are accessible. Enable scripts manually for interactive pages.")
+            Text("Only local ports allowed by the server are accessible.")
         }
         .alert("Discard unsaved changes?", isPresented: $discard) {
             Button("Keep Editing", role: .cancel) {}
@@ -214,6 +140,21 @@ struct ReviewView: View {
         } message: {
             Text("This saves the current project in the remote Git object database, including new files that Git doesn’t ignore. It leaves commits and the staging area unchanged. Comparisons include changes by everyone.")
         }
+        .sheet(isPresented: Binding(get: { !sidebarOnly && store.externalText != nil },
+                                    set: { if !$0 { store.externalText = nil } })) {
+            VStack {
+                HStack {
+                    Text(store.file).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Done") { store.externalText = nil }
+                }
+                HStack(alignment: .top) {
+                    comparisonColumn("Your Draft", store.draft)
+                    Divider()
+                    comparisonColumn("On Server", store.externalText ?? "")
+                }
+            }.padding().frame(minWidth: 310, minHeight: 300)
+        }
         .task(id: autoRefresh) {
             guard autoRefresh else { return }
             while !Task.isCancelled {
@@ -221,7 +162,7 @@ struct ReviewView: View {
                     try await Task.sleep(for: .seconds(4))
                     guard store.mode == .preview, !store.editing, !store.loading else { continue }
                     if store.port != 0 {
-                        store.revision = UUID()
+                        store.browser?.refresh(store.remote)
                         continue
                     }
                     let path = store.file
@@ -235,13 +176,23 @@ struct ReviewView: View {
         }
     }
 
+    private func comparisonColumn(_ title: LocalizedStringKey, _ text: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).bold()
+            ScrollView { Text(verbatim: text).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+        }.frame(maxWidth: .infinity)
+    }
+
     private func selectTab(_ tab: ReviewTab) {
+        if !standalone { desk.focus(store) }
         guard store.currentTab != tab else { return }
         finishInput()
         store.select(tab)
     }
 
-    private func closeTabs(_ targets: Set<ReviewTab>) {
+    private func closeTabs(_ requested: Set<ReviewTab>) {
+        let targets = requested.subtracting(store.pinned)
+        guard !targets.isEmpty else { return }
         if let current = store.currentTab, targets.contains(current) { finishInput() }
         if targets.contains(where: store.isDirty) {
             closing = targets
@@ -275,8 +226,34 @@ struct ReviewView: View {
     }
     private var options: some View {
         Menu {
-            Button("Focus Mode", systemImage: "arrow.up.left.and.arrow.down.right") { focus = true }
+            if !standalone {
+                Button(desk.maximized ? "Exit Focus Mode" : "Focus Mode",
+                       systemImage: desk.maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                    desk.maximized.toggle()
+                }
+            }
+            if store.mode != .preview {
+                Button("Add Selected Lines", systemImage: "text.bubble") {
+                    desk.feedback.addSelection(store, to: desk.session?.voiceTarget)
+                }.disabled(store.loading || store.source.isEmpty)
+            }
+            Button("Refresh", systemImage: "arrow.clockwise") {
+                if let browser = store.browser { browser.refresh(store.remote) }
+                else { Task { await store.refresh(reset: true) } }
+            }
+            if let project = store.workspace, !standalone, project.groups.count > 1 {
+                Button("Switch Group", systemImage: "rectangle.split.2x1") {
+                    if let other = project.groups.first(where: { $0 !== store }) { desk.focus(other) }
+                }
+                Button(project.stacked ? "Arrange Side by Side" : "Stack Vertically", systemImage: "rectangle.2.swap") {
+                    project.stacked.toggle()
+                }.disabled(project.stacked ? !project.canTile : !project.canStack)
+            }
             if store.project?.git == true {
+                if let desk = store.workspace?.desk {
+                    Button("Source Control", systemImage: "arrow.triangle.branch") { desk.tools.show(.git) }
+                    Button("Parallel Tasks", systemImage: "square.stack.3d.up") { desk.tools.show(.runs) }
+                }
                 Button("Create Checkpoint", systemImage: "camera") { checkpoint = true }.disabled(store.hasDrafts)
                 comparison
             }
@@ -294,8 +271,8 @@ struct ReviewView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
-        }.menuIndicator(.hidden)
+            glyph("ellipsis")
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("More Actions").help("More Actions")
     }
 
@@ -322,11 +299,15 @@ struct ReviewView: View {
     private func tree(_ wide: Bool) -> some View {
         VStack(spacing: 10) {
             ReviewSegments(
-                values: [false, true], selection: $store.onlyChanges,
-                symbol: { $0 ? "arrow.triangle.branch" : "folder" },
-                badge: { $0 ? store.changes.count : nil },
-                title: { $0 ? String(localized: "Changes \(store.changes.count)") : String(localized: "Files") }
-            ).padding(.horizontal, 12)
+                values: WorkspaceSidebarTab.allCases, selection: Binding(
+                    get: { desk.section }, set: { desk.section = $0; store.onlyChanges = $0 == .changes }),
+                symbol: { $0.systemImage },
+                badge: { $0 == .changes ? store.changes.count : nil },
+                title: { $0.title }
+            ).padding(.horizontal, 10)
+            if desk.section == .ports, let project = store.workspace {
+                WorkspacePorts(project: project)
+            } else {
             HStack(spacing: 4) {
                 ReviewSearchField(title: String(localized: "Filter Files"), text: $filter)
                 if store.canManageFiles && !store.onlyChanges {
@@ -352,8 +333,7 @@ struct ReviewView: View {
                                 store.toggle(row.id)
                             } else {
                                 finishInput()
-                                store.open(row.id, preferDiff: store.onlyChanges)
-                                if !wide { sidebar = false }
+                                store.workspace?.openFile(row.id, diff: store.onlyChanges)
                             }
                         } label: {
                             HStack(spacing: 6) {
@@ -391,6 +371,7 @@ struct ReviewView: View {
                         .buttonStyle(WorkspaceRowStyle(radius: 5))
                         .accessibilityAddTraits(store.file == row.id ? .isSelected : [])
                         .help(row.id)
+                        .receiveFiles(store, folder: row.dir ? row.id : row.parent)
                         .reviewPathMenu(
                             row.id, store: store, directory: row.dir,
                             onDelete: store.base == "last" || (store.onlyChanges && (row.dir || store.changes[row.id] == "D"))
@@ -403,6 +384,8 @@ struct ReviewView: View {
                         Text("No Changes").foregroundStyle(.secondary).padding()
                     }
                 }.padding(.horizontal, 7)
+            }
+            .receiveFiles(store, folder: "")
             }
             Divider()
             HStack {
@@ -423,16 +406,27 @@ struct ReviewView: View {
         }
         .font(.system(size: 14))
         .padding(.top, (48 - ReviewMetrics.control) / 2)
-        .frame(width: 268).background(Color(white: 0.115))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(white: 0.115))
+        .onChange(of: desk.section, initial: true) { _, value in store.onlyChanges = value == .changes }
         .buttonStyle(.plain).disabled(store.saving)
     }
 
     private func tabBar(availableWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
             ReviewTabs(store: store, select: selectTab, close: closeTabs, requestDelete: requestDelete)
-            if !store.editing && !store.readFailed {
+            if store.editing {
+                icon("xmark", String(localized: "Cancel Editing")) {
+                    finishInput()
+                    if store.draft != store.source { discard = true } else { cancelEdit() }
+                }
+                icon("checkmark", String(localized: "Save"), active: true) {
+                    finishInput()
+                    Task { await store.save() }
+                }.keyboardShortcut(focused ? KeyboardShortcut("s") : nil)
+            } else if !store.readFailed {
                 HStack(spacing: 0) {
-                    if store.mode == .diff && availableWidth > 570 {
+                    if store.mode == .diff && availableWidth > 710 {
                         HStack(spacing: 8) {
                             Text("+\(store.diff.added)").foregroundStyle(.green)
                             Text("−\(store.diff.removed)").foregroundStyle(.red)
@@ -440,9 +434,9 @@ struct ReviewView: View {
                     }
                     if store.mode != .preview {
                         icon("magnifyingglass", String(localized: "Find"), active: finding) { finding.toggle() }
-                            .keyboardShortcut("f", modifiers: .command)
+                            .keyboardShortcut(focused ? KeyboardShortcut("f") : nil)
                         if store.mode == .diff {
-                            if !finding {
+                            if !finding && availableWidth >= 540 {
                                 HStack(spacing: 0) {
                                     icon("chevron.up", String(localized: "Previous Change")) { move(false) }
                                     Divider().frame(height: 15)
@@ -459,17 +453,52 @@ struct ReviewView: View {
                             }.disabled(store.loading)
                         }
                     }
-                }.fixedSize().padding(.trailing, 8).disabled(store.loading)
+                }.fixedSize().disabled(store.loading)
+            }
+            if !store.editing {
+                if store.mode != .preview && availableWidth > 500 && !store.readFailed {
+                    icon("text.bubble", String(localized: "Add Selected Lines")) {
+                        desk.feedback.addSelection(store, to: desk.session?.voiceTarget)
+                    }.disabled(store.loading)
+                }
+                if store.modes.count > 1 {
+                    Menu {
+                        ForEach(store.modes, id: \.self) { mode in
+                            Button { store.show(mode) } label: {
+                                if mode == store.mode { Label(mode.title, systemImage: "checkmark") }
+                                else { Text(mode.title) }
+                            }
+                        }
+                    } label: {
+                        glyph(store.mode == .diff ? "plus.forwardslash.minus" : store.mode == .preview ? "eye" : "chevron.left.forwardslash.chevron.right")
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Display Mode").help(store.mode.title)
+                }
+                options
             }
         }
+        .padding(.trailing, 4)
         .frame(height: 48)
         .background(Color(white: 0.105), ignoresSafeAreaEdges: [])
     }
 
     private func document(availableWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if !focus && !store.tabs.isEmpty {
+            if !store.tabs.isEmpty {
                 tabBar(availableWidth: availableWidth)
+                    .overlay(alignment: .bottom) {
+                        if focused && store.workspace?.groups.count == 2 {
+                            Rectangle().fill(WorkspaceTheme.accent.opacity(0.35)).frame(height: 1)
+                        }
+                    }
+            }
+            if let browser = store.browser { BrowserTools(browser: browser, desk: desk, group: store) }
+            if let tab = store.currentTab, store.conflicts.contains(tab) && store.editing {
+                HStack {
+                    Text("Changed on server").foregroundStyle(.orange)
+                    Spacer()
+                    Button("Compare") { Task { await store.compareExternal() } }
+                }.font(.callout).padding(8)
             }
             // Center short previews and error messages within the space below the tabs.
             documentContent.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -536,7 +565,9 @@ struct ReviewView: View {
         }
     }
     @ViewBuilder private var preview: some View {
-        if store.ext == "pdf" {
+        if store.tabular {
+            TablePreview(store: store)
+        } else if store.ext == "pdf" {
             ReviewPDF(data: store.bytes)
         } else if store.binary {
             #if os(macOS)
@@ -548,6 +579,10 @@ struct ReviewView: View {
                     Image(uiImage: image).resizable().scaledToFit()
                 }
             #endif
+        } else if store.port > 0 || (store.isHTML && store.base != "last" && store.project?.canPreview == true) {
+            if width.isFinite {
+                ScrollView(.horizontal) { WorkspaceBrowserView(group: store).frame(width: width) }
+            } else { WorkspaceBrowserView(group: store) }
         } else if width.isFinite {
             ScrollView(.horizontal) { ReviewPreview(store: store).frame(width: width) }
         } else {

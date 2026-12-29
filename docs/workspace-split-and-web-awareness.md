@@ -1,23 +1,82 @@
-# ErhuX 工作台分栏、原生传输与网页感知升级方案
+# ErhuX 工作台
 
-本分支（`feat/workspace-split-and-web-awareness`）与服务端 `erhu` 配套设计，目标是在不牺牲 ErhuX「原生 SwiftUI + Liquid Glass + 低延迟终端」极简质感的前提下，把 Orca 最核心的几项高价值工作流能力原生融入 ErhuX：
+在 Mac 或 iPad 上打开终端，点击工具栏左侧的侧栏图标，选择「文件」「更改」或「端口」。点开一份 Diff，再打开项目的开发端口。按住网页标签拖到 Diff 下缘，看到落区后松手，就能同时看到终端、改动和运行结果。
 
-1. **解决“打开文件树 Shell 就消失”**：宽屏（macOS / iPad 横屏）默认纯净终端 + 可折叠文件树/更改/端口侧栏 + 可并排/可拆窗的右侧检视区（代码 / Diff / 活网页）；窄屏自动沿用现有覆盖切换。
-2. **原生化 `erhu-get` / `erhu-put` / `erhu-wv`**：告别“复制路径 → 切回终端 → 手敲命令”，在文件树右键/长按或 Finder 拖放即可直接下载、上传、预览静态站点。
-3. **活网页与自动端口发现**：服务端自动探测本机当前用户监听端口，客户端通过 QUIC `tunnel_pool` 零握手开销透明代理 HTTP/1.1、POST、Cookie、WebSocket 与 Vite/Next HMR。
-4. **网页双向感知（Design Mode + 运行时报错 + `erhu-web`）**：
-   - **人 → Agent**：在 `WKWebView` 开启元素拾取（悬停高亮、滚轮切父子层级、CSS selector + 计算样式 + React/Vue 源码提示）、多点批注托盘、局部截图，并直接联动 ErhuX 语音输入把批注发到左边终端。
-   - **Agent → 网页**：自动捕获页面 `console.error` / `window.onerror` / 失败 `fetch` 一键发回终端；并响应远端 `erhu-web`（`screenshot` / `console` / `dom` / `eval` / `open` / `annotations`）反向查询。
-5. **实时变更推送 & 服务端无损升级体验**：
-   - 服务端 `watch` 流（Linux `inotify` + 轮询回退）实时通知文件树和 Git 变更刷新；
-   - 服务端 `erhu.service` 已改为 `KillMode=process` 并持久化 `ResumeId`，重启升级不断 Zellij 会话与标签；
-   - OSC 7501 透传 `blocked kind`（`permission` / `question` / `auth`）与单行 `message`，供底栏详情和系统通知使用。
+## 分栏与焦点
 
----
+- 宽窗口可以同时显示侧栏、终端和检视区。拖动分隔线时只显示预览，松手再调整终端尺寸。双击分隔线恢复推荐比例。
+- iPad mini 横屏优先给终端保留约 60 列，实际由字体宽度决定。侧栏与检视区放不下时，侧栏改用抽屉，选完文件自动收起。竖屏和窄窗口用右上角按钮在检视区与终端间切换。
+- 检视区最多两个组。将文件、Diff 或网页拖到右缘或下缘分组，拖到另一组中间并入该组。空间不足时只显示活动组，另一组仍保留。可从菜单切换组或放大检视区。
+- 点击终端或文件组切换快捷键目标。`⌘1…9` 和 `Ctrl-Tab` 按该组的可见顺序工作。编辑语音草稿时，键盘只影响前景面板。关闭或最小化草稿后可以继续操作工作台。
+- 插入文件路径按当前焦点选择终端。代码批注、网页确认和文件传输保留原始连接，两个窗格的请求依次展示。关闭副窗格后，仍在使用的项目通过主连接重新核对根目录并恢复文件监听。
+- 切换会话、服务器或修改当前连接设置前，工作台会检查所有项目和后台标签。可以全部保存后切换、放弃更改或取消。保存冲突会中止切换。独立编辑窗口请先关闭。
 
-## 与 `erhu` 服务端对齐的新增协议清单
+## 标签和项目
 
-### 1. `Workspace`（帧 32）新增 `op`
+在 Mac 拖动标题，在 iPad 按住标签再拖动。松手后才改变顺序。也可以用右键或长按菜单移动。
+
+| 范围 | 状态归属 | 行为 |
+| --- | --- | --- |
+| 终端标签 | 远端会话 | 每台设备共享顺序，各自保留活动标签。重排不向 Shell 写入字符。改名和关闭也作用于远端。 |
+| 文件、Diff、网页 | 本机项目 | 移组保留选区、滚动、未保存文本及现有网页。重命名同步更新打开的文档。 |
+| 独立检视窗口 | 同一工作台 | 系统支持多窗口时从标签菜单移出。关闭窗口或点「移回工作台」会归还标签，不增加终端连接。 |
+| 项目和任务 | 当前终端窗口 | 可切回访问过的根目录或当前目录，查看各终端任务。需要授权、回答或登录时可选择开启本地提醒。 |
+
+本机按服务器配置、会话和项目根目录区分布局。重新打开项目时恢复标签、分组、选中项、显示模式和比例。独立窗口中的标签合回主组。布局记录不含草稿正文、访问凭据、网页查询参数或页面内容。退出应用前请保存编辑。重连后重新登记项目根并恢复监听。
+
+每个终端窗格使用独立连接。把另一个终端标签拖到终端右侧或底部即可分屏。蓝点标出输入目标，点标题切换焦点。两个窗格可以分别调整字号、滚动和行列数。关闭分屏只断开副连接。SPC 仍可控制远端布局。
+
+## 查找和查看数据
+
+| 操作 | Mac 快捷键 |
+| --- | --- |
+| 快速打开文件、标签、终端和历史会话 | ⌘P |
+| 最近使用 | ⌘E |
+| 查找项目中的文本 | ⌘⇧F |
+| 工作台命令 | ⌘⇧P |
+
+iPad 上点顶部放大镜，点面板左上角标题切换工具。快速打开接受路径片段和 `文件:行号`。项目正文搜索按字面匹配，默认遵循忽略规则。服务端优先用 ripgrep，Git 仓库里缺少 ripgrep 时使用受限的文件扫描。正文搜索单个文件最大 8 MiB。
+
+CSV 和 TSV 可切换源码和表格。表头和首列固定，可按列排序、筛选，选择两列查看折线和最小、最大、平均值。百分数保留原来的百分比数值。对比使用首列作为行键、表头作为列键，建议选键值唯一的表格。以当前表为基准标出不同的单元格。
+
+## 任务、历史和跟进
+
+- 从「项目与任务」展开服务器、会话或项目。点箭头跳转，点任务查看最近的输出和改动数。任务支持置顶、已读、静音和稍后提醒。默认监控当前服务器，监控其他已保存的服务器需主动开启。
+- 本地通知按状态变化发送。重复上报同一状态会保留已读标记。Mac 同步 Dock 角标，iPad 在前台轮询、回到前台时补查。应用挂起时没有远程推送。
+- 在「待发队列」管理听写或文字草稿。可重排、编辑、合并相邻同目标草稿，或将失效的目标重新指向当前标签。每次只为第一条授权一次自动发送。仅当同一个可确认的单窗格 Codex 或 Claude 任务从工作中转到完成，才会复查会话、标签、进程和目录并发送。主动输入、切换目标、等待授权、任务失败或应用离开前台时暂停。
+- 「智能体历史」读取服务端当前项目下的 Codex 和 Claude Code 本地历史。可搜索、收藏、摘取消息作为草稿，或确认后用远端 CLI 在新标签恢复会话。
+- 「命令记录」利用 Shell 的 OSC 133 标记分段，可展开、筛选失败命令、复制命令或输出、转为跟进草稿。再次运行前会显示原始目录和命令。仅当当前单窗格仍是原目录下的空闲 Shell 时可以重新执行。目录未知或不一致时可复制命令。没有标记时只能查看屏幕摘要。
+
+## 审阅、并行任务和接续
+
+1. 向可识别的 Codex、Claude 终端提交提示词前，默认自动记录 Git 工作树检查点，可在「源代码管理」关闭。检查点用独立索引写入 Git 对象，包含未忽略的新文件。不会提交到分支。时间线只保留在服务进程中，不能用作长期备份。
+2. 已暂存项比较 HEAD 与索引，未暂存项比较索引与工作树。部分暂存的文件会分别列在两个分组中。从「审阅暂存项」核对本次提交的完整差异，再确认提交。分支改变、脱离分支或索引内容变化时，服务端会拒绝原提交请求。还可以比较检查点、提交和工作区。来源标记要求成功编辑记录和补丁内容相符。再次更改文件会使已审阅标记失效。撤回单个代码块时复查工作树和补丁，有冲突就停止。图片可拖动分界线对照。支持暂存、提交、推送到已配置的上游和切换本地分支。读取 GitHub Actions 失败记录需要服务端已有登录的 `gh`，发送给 Agent 前可以先编辑。
+3. 在「并行任务」选择基线，一次创建最多四个独立工作树。可给不同 CLI 相同或不同的任务，填写成功后运行的测试命令。命令在服务端执行，请确认内容。勾选方案对比改动和耗时。提交、快进合并、清理已合并的工作树都需要单独确认。多项目视图分别列出各仓库的改动。
+4. 在「跨设备接续」保存后，到连接同一服务器的另一台设备上选择恢复。记录覆盖同一项目和会话的上一次保存，包含项目布局、终端标签、文件和 Diff 位置、开发页面路径、待处理任务。查询参数、片段、Cookie、未保存的文件内容都不上传。听写与队列正文默认不上传，勾选后仅保存当前目标的草稿，恢复后不会自动发送。
+5. 同一服务的其他授权用户也可以访问接续记录。服务端只在内存中保留最近 12 条，24 小时过期，重启服务会清空。恢复前先处理未保存的编辑并收回独立窗口。
+
+## 文件、预览和反馈
+
+1. 点终端中的文件路径可以跳到行或行范围，如 `src/Report.tsx#L4-L7`。服务端确认项目根后打开文件。同名文件在不同工作树里各自保留草稿。
+2. 从文件树菜单上传、下载，或将单个本地项目拖入目录。覆盖前确认，传输可取消。文件监听合并连续变化，按涉及目录更新。外部改动与本地编辑冲突时可对比，删除文件保留原标签位置。
+3. 打开项目 HTML 或远端的 `http://localhost:5173/report`。端口页优先列出本项目进程。服务端在 Linux 上自动发现监听端口，设置 `ERHU_AUTO_PREVIEW_PORTS=0` 可关闭自动放行。其他平台可用 `ERHU_PREVIEW_PORTS=5173,8080` 显式允许。代理只监听客户端回环地址，支持 HTTP、POST 和 WebSocket。普通外链交给系统浏览器。
+4. 选择代码或 Diff 行，或使用网页上的准星拾取元素。批注包含行号或选择器，可补充说明，选择是否附带样式或截图。打开草稿后可用语音修改、复制、插入或插入并回车。检查目标终端后再发送。切换标签或连接时避免把反馈发往其他任务。
+
+## 两端协议
+
+### 终端标签操作
+
+网关和终端客户端协商 `TAB_ACTIONS`（`0x40`），当前 Zellij 快照还需声明 `canMoveTab`。保留下来的旧会话缺少此能力时，客户端仍可切换标签。服务端细节见 erhu 仓库的 `docs/native-status.md`。
+
+| 帧 | 公共前缀后的载荷 |
+| --- | --- |
+| 37 `MoveTab` | 锚点标签 ID（UInt64）和位置（0 前、1 后） |
+| 38 `RenameTab` | UTF-8 标题 |
+| 39 `CloseTab` | 空 |
+
+公共前缀为请求 ID（UInt32）、会话代次（UInt64）、源标签 ID（UInt64），整数采用大端序。服务端在同一次屏幕操作中校验源、锚点和代次。用 `StatusResult` 确认操作，以最新完整快照为准。指标刷新产生的新 revision 不影响拖动。
+
+### 工作区操作（帧 32）
 
 `open` 响应新增能力探测字段（旧服务端省略时默认为 `false`）：
 
@@ -43,11 +102,13 @@
 | `preview` | `cwd`, `path`(HTML 或含 `index.html` 的目录), 可选 `client` | 服务端返回 `Accept(18)` + JSON `{"entry":"<base64文件名>"}` → 复用 `Fetch(23)` / `Resource(24)` / `Data(20)` 循环直到关闭流。 |
 | `ports` | 可选 `cwd`, `client` | 返回 `Data` + `Done`，JSON 数组：`[{"port":5173,"pid":123,"process":"node","cwd":"...","inWorkspace":true,"allowed":true}]`。 |
 | `tunnel` | `port` | 校验放行策略后返回空 `Accept(18)`，随后该流切换为原始双向字节流直连远端 `127.0.0.1:<port>`（自动回退 `::1`）。 |
-| `tunnel_pool` | `port` | 首条控制流返回空 `Accept(18)` 后保持打开；客户端可在**同一 QUIC 连接**上打开最多 30 条额外双向流，每条流直接原始桥接到目标端口（支持 HMR/WS 零额外 TLS 握手）。 |
+| `tunnel_pool` | `port` | 首条控制流返回空 `Accept(18)` 后保持打开；客户端可在**同一 QUIC 连接**上打开最多 30 条额外双向流，每条流直接原始桥接到目标端口（WebSocket 和热更新共用连接）。 |
 | `watch` | `cwd`, 可选 `client` | 返回空 `Accept(18)` 后防抖推送 `Data(20)` JSON：`{"files":true,"git":false,"overflow":false,"paths":["src/main.rs"]}`。 |
 | `resolvePath` | `path`(原始点击路径，支持 `~/`、绝对/相对路径、`file://` 及 `:line` / `#L10-L20`), 可选 `cwd`, `client` | 校验路径并自动识别目标所属 Git 仓库根，返回 `{"root","path","dir","git","branch","line","endLine","inActiveWorkspace"}`，同时把该 `root` 登记为已打开项目根，允许跨仓库直接审阅。 |
 
-### 2. 原生状态快照 `activity` 新增可选字段
+### 任务状态
+
+任务快照的 `generation` 标识一次工作轮次，`transition` 标识一次状态变化。自动发送和命令重跑使用 `TASK_INPUT`（能力位 `0x80`，帧 40），由服务端在写入时核对目标。旧会话缺少这些字段时，请用手动发送或复制命令。待发队列在手动输入入队或自动发送收到服务端确认后才移除原文。若未能确认，请先检查终端，避免重复发送。
 
 ```json
 "activity": {
@@ -59,58 +120,30 @@
 }
 ```
 
-### 3. 服务端主动流 `Offer.action == "web"`（`erhu-web`）
+### 网页请求
 
-1. 服务端发送 `Offer(17)`：`{"action":"web","name":"<base64 子命令>"}`（`screenshot` / `console` / `dom` / `eval` / `open` / `annotations`）。
-2. ErhuX 确认有活跃网页预览（或可执行 `open`）后回复空 `Accept(18)`，否则回复 `Error(22)`。
-3. 服务端发 `Data(20)`（UTF-8 JSON 请求体）+ 空 `Done(21)`。
-4. ErhuX 执行后通过 `Data(20)` + 空 `Done(21)` 返回原始 PNG 字节（`screenshot`）或 UTF-8 JSON 结果。
+1. 服务端发送 `Offer(17)`，action 为 `web`，name 为 Base64 编码的命令。支持 `open`、`dom`、`console`、`screenshot`、`annotations` 和 `eval`。
+2. 客户端确认命令可识别后发送空 `Accept(18)`，此时只允许接收请求体。服务端以 `Data(20)` 传送最多 64 KiB 的 JSON，再发送空 `Done(21)`。网关提供来源会话和 pane。
+3. 客户端核对连接、会话、标签、pane 和页面。除打开页面外，必须恰好匹配一个可见预览。每次请求都需用户单独确认。执行脚本默认关闭，启用后仍需检查脚本并确认。页面切换、过期或来源变化会使请求失效。
+4. 返回 `Data(20)` 和空 `Done(21)`，结果上限 16 MiB。拒绝或失败返回 `Error(22)`。截图是 PNG，其余结果按命令返回文本或 JSON。
 
----
+## 开发与验收
 
-## 本分支已落地的初步实现（Starter Code）
+工程包含 macOS 和 iOS 的工作台源文件。修改 `project.yml` 后运行 `xcodegen generate`。分别测试 `ErhuX-macOS` 和 `ErhuX-iOS`。共享回归用例位于 `Tests/WorkspaceTests.swift`，服务端多客户端检查位于 `contrib/check-native-status.py`。
 
-> **注意**：新增了 Swift 源文件，在 macOS 上请先运行 `xcodegen generate` 再用 Xcode 打开编译。
+| 阶段 | 手动验收 |
+| --- | --- |
+| P0 | 正常输入有键盘避让，语音编辑不改变后方终端的行列。 |
+| P1 | 两台设备连接同一会话，拖动非活动标签核对顺序和焦点。 |
+| P2 | 文件带草稿跨组移动，外部修改检查冲突。验证跨仓库路径、文件传输和 Diff 刷新。 |
+| P3 | 开发页执行 POST 和 WebSocket 交换，移动网页后页面状态保留。 |
+| P4 | 将 Diff 与网页批注合成一个草稿。验证拒绝、允许一次、切换目标及脚本权限。 |
+| P5 | 项目切换、拆窗与移回、任务提醒、断线重连和重新打开项目后恢复布局。 |
+| P6 | 检查快捷键、文件定位、正文搜索和表格筛选、对比、绘图。 |
+| P7 | 从任务中心跳到另一标签，检查重复状态不会产生第二条通知。 |
+| P8 | 验证同一任务完成后只发送一次，切换标签后保留全部草稿。 |
+| P9 | 检查新文件、暂存区、撤回冲突、图片比较和来源证据。 |
+| P10 | 比较两份工作树，检查测试结果和拒绝不安全的合并或清理。 |
+| P11 | 在 mini 横竖屏拖放、调字号和最大化，跨设备恢复焦点、文件及草稿。 |
 
-### 已修改的既有文件
-- `Sources/Transport/ErhuNativeStatus.swift`：`Activity` 已支持解码 `kind`（`permission` / `question` / `auth`）与 `message`。
-- `Sources/Review/ReviewStore.swift`：`ReviewRemote.Request` 新增 `overwrite`，新增 `DetectedPort` 与 `fetchPorts()`，`Project` 新增 `canTransfer` / `canPreview` / `canPorts` / `canTunnel` / `canWatch`。
-- `Sources/Transfers/FileTransfer.swift`：新增 `FileTransfer.downloadWorkspace(...)` 与 `FileTransfer.uploadWorkspace(...)`。
-- `Sources/Preview/PreviewBridge.swift`：新增 `PreviewBridge.runWorkspace(path:remote:ready:)`。
-- `Sources/Transfers/RemoteOperation.swift` & `OperationSheet.swift`：兼容 `.web` 类型的 `OperationOffer`。
-
-### 新增的模块文件（待接入主视图与精修）
-- `Sources/Preview/WorkspacePortTunnel.swift`：基于 `NetworkConnection<QUIC>` + `tunnel_pool` 的本地回环 TCP 端口转发代理（原生支持 HTTP/1.1 + WebSocket + Vite/Next HMR）。
-- `Sources/Preview/WebAwarenessKit.swift`：
-  - `WebConsoleEntry`、`WebDesignAnnotation`、`WebAgentQuery` 数据模型；
-  - `WebAwarenessKit.bootstrapScript`（注入 `WKWebView` 采集 `console.error` / `window.onerror` / `unhandledrejection` / 失败 `fetch`）；
-  - `WebAwarenessKit.designModeScript`（元素悬停高亮、滚轮切父子层、CSS selector + 计算样式 + React/Vue 组件源码定位）；
-  - `WebAwarenessKit.formatForTerminal(...)`（默认精简高信噪比格式，支持可选展开完整细节）。
-- `Sources/Review/WorkspaceWatchClient.swift`：连接服务端 `watch` 流，持续产出防抖后的 `WorkspaceWatchEvent` 供 `ReviewStore` 自动刷新。
-- `Sources/App/WorkspaceSplitLayout.swift`：宽屏可折叠左侧栏（`文件` / `更改` / `端口`）+ 中间 Shell + 右侧可拖动检视区的分栏容器骨架（窄屏自动退回现有切换模式）。
-- `Sources/Terminal/TerminalLinkResolver.swift`：统一解析终端中的 OSC 8 超链接与普通文本路径/URL（支持 CJK 宽字符列宽换算、`~/...`、跨仓库路径、`:line`/`#L10-L20`、`https://...` 外链与 `http://localhost:<port>/...` 远端本地端口自动分流）。
-
----
-
-## 后续在 Xcode 中的接入清单（TODO）
-
-- [ ] **运行 `xcodegen generate`** 将新增 5 个 Swift 文件纳入 `ErhuX.xcodeproj` 并确认 macOS / iOS 双端编译通过。
-- [ ] **接入终端点击路径与网页链接（`session.pendingLink`）**：
-  - `.remotePath(raw, line, endLine)`：调用 `remote.resolvePath(raw)`，用返回的 `root` + `path` 在右侧检视区直接打开（支持跨仓库如 `~/dev/erhux/...`）并滚动高亮到 `line`；`.html` 自动走预览模式；
-  - `.localPort(port, path, _)`：自动拉起 `WorkspacePortTunnel(remotePort: port)` 并在右侧活网页打开 `http://127.0.0.1:<localPort><path>`；
-  - `.web(url)`：已在 `TerminalSession` 默认用系统浏览器打开，也可按需增加右键菜单选择「在 ErhuX 网页窗格打开」。
-- [ ] **改造 `WorkspaceView.swift` 接入 `WorkspaceSplitContainer`**：
-  - 将工具栏单一 `</>` 按钮拆为：左侧栏开关（文件/更改/端口，**不隐藏终端**）+ 右侧检视区开关（代码/Diff/活网页，**宽屏并排显示**，支持拆出独立窗口）；
-  - 拖动分割线时对 `SwiftTerm` 的 `Resize` 上报做 ~100ms 节流，避免频繁触发远端 Zellij 重绘；
-  - 在侧栏/审阅区打开时启动 `WorkspaceWatchClient`，收到 `files` / `git` 事件自动刷新列表与当前 Diff。
-- [ ] **在 `ReviewView.swift` 文件树接入原生动作**：
-  - 文件/目录右键 & 长按菜单：增加「插入路径到终端」「下载到本机…」「上传到此目录…」「在预览窗口打开」（当 `project.canTransfer == true` / `canPreview == true`）；
-  - macOS 文件树 `.onDrop(of: [.fileURL])` 接入 `FileTransfer.uploadWorkspace`；
-  - 代码/Diff 视图选区右键增加「引用选区到终端」（插入 `@<path>:L<start>-L<end>`，并可选唤起语音草稿）。
-- [ ] **在 `ReviewPreview.swift` / `PreviewWindow.swift` 接入活网页与网页感知**：
-  - 端口页点击检测到的端口 → 启动 `WorkspacePortTunnel(port:remote:)` 并在右侧 `WKWebView`（或一键系统浏览器）打开 `http://127.0.0.1:<localPort>`；
-  - 注入 `WebAwarenessKit.bootstrapScript` 与 `designModeScript`，底栏显示控制台错误计数角标 & 「拾取元素 / 批注托盘」按钮，点击「发送到终端」直接写入当前 `TerminalSession`（或联动语音输入框）；
-  - 接入 `erhu-web`（`RemoteOperation` 收到 `.web` 时，无需弹窗直接路由给当前活跃 `WKWebView` 完成 `screenshot` / `console` / `dom` / `eval` / `open` / `annotations`）。
-- [ ] **OSC 7501 详情与通知**：
-  - 标签栏长按/悬停显示 `activity.kind` 与 `activity.message`；
-  - 后台窗口或非当前标签状态变为 `.blocked` / `.done` / `.error` 时发送 `UNUserNotificationCenter` 本地通知。
+新增的共享测试位于 `Tests/WorkbenchTests.swift`。服务端运行 `cargo test --locked -p erhu-protocol -p erhu-quic`。

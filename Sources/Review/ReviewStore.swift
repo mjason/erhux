@@ -66,8 +66,9 @@ struct ReviewRemote: Sendable {
                 defer { withExtendedLifetime(tunnel) {} }
                 let stream = try await ErhuOperationStream(tunnel.openStream())
                 let header = try JSONEncoder().encode(request)
-                try await stream.send(.workspace, token + header, finish: op != "save")
-                if op == "save" {
+                let hasBody = op == "save" || op == "tools"
+                try await stream.send(.workspace, token + header, finish: !hasBody)
+                if hasBody {
                     for bytes in [original, replacement] {
                         for i in stride(from: 0, to: bytes.count, by: ErhuFrame.maxPayload) {
                             try Task.checkCancellation()
@@ -91,7 +92,7 @@ struct ReviewRemote: Sendable {
             }
             group.addTask {
                 // Recursive remote operations may run well beyond a single document read.
-                let recursive = dir == true && (op == "move" || op == "delete")
+                let recursive = (op == "tools" && ["push", "launch", "merge", "createWorktrees", "checks"].contains(path)) || (dir == true && (op == "move" || op == "delete"))
                 try await Task.sleep(for: .seconds(recursive || op == "copy" ? 300 : 45))
                 throw ErhuError.timeout
             }
@@ -125,7 +126,7 @@ struct ReviewNode: Identifiable {
     }
 }
 
-enum ReviewMode: CaseIterable, Hashable {
+enum ReviewMode: String, CaseIterable, Hashable, Codable {
     case source, preview, diff
 
     var title: String {
@@ -137,7 +138,7 @@ enum ReviewMode: CaseIterable, Hashable {
     }
 }
 
-struct ReviewTab: Hashable {
+struct ReviewTab: Hashable, Codable {
     let path: String
     let port: UInt16
 
@@ -182,6 +183,7 @@ final class ReviewStore {
         var canTunnel: Bool?
         var canWatch: Bool?
         var canResolvePath: Bool?
+        var canWorkbench: Bool?
 
         func absolutePath(for relativePath: String) -> String {
             root + (root.hasSuffix("/") ? "" : "/") + relativePath
@@ -189,7 +191,142 @@ final class ReviewStore {
     }
     var remote: ReviewRemote
     var project: Project?
-    var clipboard: ReviewClipboard?
+    weak var workspace: WorkspaceProject?
+    private var standaloneClipboard: ReviewClipboard?
+    var clipboard: ReviewClipboard? {
+        get { workspace?.clipboard ?? standaloneClipboard }
+        set {
+            if let workspace { workspace.clipboard = newValue } else { standaloneClipboard = newValue }
+        }
+    }
+    var routes: [UInt16: String] = [:]
+    private(set) var browsers = [ReviewTab: WorkspaceBrowser]()
+    var browser: WorkspaceBrowser? {
+        guard mode == .preview, let currentTab else { return nil }
+        return browsers[currentTab]
+    }
+    func openBrowser() -> WorkspaceBrowser? {
+        guard let tab = currentTab, mode == .preview, port > 0 || isHTML else { return nil }
+        let route = routes[port] ?? "/"
+        if let live = browsers[tab], live.scripts == scriptsEnabled, live.client == remote.client {
+            live.resume(remote: remote, path: route)
+            return live
+        }
+        browsers[tab]?.stop()
+        let page = WorkspaceBrowser(tab: tab, scripts: scriptsEnabled, remote: remote, route: route,
+                                    session: workspace?.desk?.owner(of: remote.client))
+        browsers[tab] = page
+        return page
+    }
+    var linkedRange: NSRange?
+    var jumpSerial = 0
+    @ObservationIgnored var capturePosition: (() -> Position?)?
+    var conflicts = Set<ReviewTab>()
+    var externalText: String?
+    private var documents: [ReviewTab: UUID] = [:]
+
+    func documentID(_ tab: ReviewTab) -> UUID {
+        if let id = documents[tab] { return id }
+        let id = UUID()
+        documents[tab] = id
+        return id
+    }
+
+    var savedGroup: WorkspaceProject.Layout.Group {
+        .init(tabs: tabs, selected: currentTab, modes: tabs.map { $0 == currentTab ? mode : tabModes[$0] ?? .source }, pinned: tabs.filter(pinned.contains))
+    }
+
+    func restore(_ group: WorkspaceProject.Layout.Group) {
+        guard tabs.isEmpty else { return }
+        for (tab, mode) in zip(group.tabs, group.modes) where !tabs.contains(tab) {
+            guard tab.port != 0 || ReviewNode(id: tab.path, dir: false).validPath else { continue }
+            tabs.append(tab)
+            tabModes[tab] = mode
+        }
+        pinned = Set(group.pinned ?? []).intersection(tabs)
+        sortPins()
+        if let tab = group.selected, tabs.contains(tab) { select(tab) }
+        else if let tab = tabs.first { select(tab) }
+    }
+
+    func syncTree(from other: ReviewStore) {
+        children = other.children
+        expanded = other.expanded
+        collapsed = other.collapsed
+        onlyChanges = other.onlyChanges
+        if other.base == base {
+            changes = other.changes
+            previous = other.previous
+            directories = other.directories
+        }
+    }
+
+    func transfer(_ tab: ReviewTab, to other: ReviewStore) {
+        guard other !== self, !saving, !other.saving, tabs.contains(tab), !other.tabs.contains(tab) else { return }
+        let current = currentTab == tab
+        if current, let position = capturePosition?() { positions[file, default: [:]][mode] = position }
+        other.browsers[tab] = browsers.removeValue(forKey: tab)
+        other.documents[tab] = documentID(tab)
+        other.positions[tab.path] = positions[tab.path]
+        other.scriptOverrides[tab] = scriptOverrides[tab]
+        other.tabModes[tab] = current ? mode : tabModes[tab]
+        if current && editing {
+            other.drafts[tab] = Draft(original: bytes, text: draft)
+        } else {
+            other.drafts[tab] = drafts[tab]
+        }
+        if conflicts.contains(tab) { other.conflicts.insert(tab) }
+        if tab.port > 0 { other.routes[tab.port] = routes[tab.port] }
+        if current && !loading && !readFailed && mode != .diff && port == 0 && base == other.base {
+            let key = ((base == "last" ? "lastFile:" : "read:") + file) as NSString
+            other.cache.setObject(bytes as NSData, forKey: key, cost: bytes.count)
+        }
+        // Hand the document over before detaching the source view. Its teardown
+        // must never dispose a moved browser or overwrite the new selection.
+        if pinned.contains(tab) { other.pinned.insert(tab) }
+        other.activate(tab)
+        other.sortPins()
+        close([tab], discardingDrafts: true, moving: true)
+    }
+
+    func reveal(_ path: String, directory: Bool) async {
+        var parent = directory ? path : (path as NSString).deletingLastPathComponent
+        while !parent.isEmpty && parent != "/" && parent != "." {
+            expanded.insert(parent)
+            if children[parent] == nil { try? await list(parent) }
+            parent = (parent as NSString).deletingLastPathComponent
+        }
+    }
+
+    func requestLines(_ first: Int?, _ last: Int?) {
+        guard let first, first > 0, !binary else { return }
+        if !editing, mode != .source, modes.contains(.source) { show(.source) }
+        let target = currentTab
+        Task {
+            await pending?.value
+            guard target == currentTab, mode == .source else { return }
+            linkedRange = Self.lineRange(in: editing ? draft : source, start: first, end: last ?? first)
+            jumpSerial &+= 1
+        }
+    }
+
+    nonisolated static func lineRange(in text: String, start: Int, end: Int) -> NSRange? {
+        guard start > 0 else { return nil }
+        let string = text as NSString
+        var n = 1, offset = 0
+        while offset < string.length && n < start {
+            offset = NSMaxRange(string.lineRange(for: NSRange(location: offset, length: 0)))
+            n += 1
+        }
+        guard n == start, offset <= string.length else { return nil }
+        let location = offset
+        while offset < string.length && n <= max(start, end) {
+            offset = NSMaxRange(string.lineRange(for: NSRange(location: offset, length: 0)))
+            n += 1
+        }
+        return NSRange(location: location, length: offset - location)
+    }
+
     var naming: ReviewFileAction?
     var proposedName = ""
     var diff = ReviewDiff("")
@@ -220,7 +357,26 @@ final class ReviewStore {
     var revision = UUID()
     var pending: Task<Void, Never>?
     var port: UInt16 = 0
+    let groupID = UUID()
     private(set) var tabs = [ReviewTab]()
+    private(set) var pinned = Set<ReviewTab>()
+
+    private func sortPins() {
+        tabs = tabs.filter(pinned.contains) + tabs.filter { !pinned.contains($0) }
+    }
+
+    func togglePin(_ tab: ReviewTab) {
+        guard tabs.contains(tab) else { return }
+        if !pinned.insert(tab).inserted { pinned.remove(tab) }
+        sortPins()
+    }
+
+    func move(_ tab: ReviewTab, relativeTo anchor: ReviewTab, after: Bool) {
+        guard !saving else { return }
+        tabs.moveTab(tab, relativeTo: anchor, after: after)
+        sortPins()
+    }
+
     var currentTab: ReviewTab? { file.isEmpty ? nil : port == 0 ? ReviewTab(file) : ReviewTab(port: port) }
     private var tabModes = [ReviewTab: ReviewMode]()
     private var scriptOverrides = [ReviewTab: Bool]()
@@ -228,7 +384,7 @@ final class ReviewStore {
     var scriptsEnabled: Bool {
         get {
             guard let currentTab else { return false }
-            return scriptOverrides[currentTab] ?? isHTML
+            return scriptOverrides[currentTab] ?? (isHTML || (port != 0 && project?.canTunnel == true))
         }
         set {
             guard let currentTab else { return }
@@ -246,7 +402,7 @@ final class ReviewStore {
     func isDirty(_ tab: ReviewTab) -> Bool {
         tab == currentTab ? editing && draft != source : drafts[tab] != nil
     }
-    struct Position {
+    struct Position: Codable {
         let y: CGFloat
         let highlight: Int?
         let selection: NSRange?
@@ -265,8 +421,9 @@ final class ReviewStore {
 
     var ext: String { (file as NSString).pathExtension.lowercased() }
     var binary: Bool { ["png", "gif", "jpeg", "jpg", "webp", "heic", "pdf", "bmp"].contains(ext) }
+    var tabular: Bool { ext == "csv" || ext == "tsv" }
     var previewable: Bool {
-        binary || ["md", "markdown", "html", "htm", "svg"].contains(ext) || port != 0
+        tabular || binary || ["md", "markdown", "html", "htm", "svg"].contains(ext) || port != 0
     }
     var modes: [ReviewMode] {
         ReviewMode.allCases.filter {
@@ -303,10 +460,10 @@ final class ReviewStore {
     }
 
     func list(_ folder: String) async throws {
-        let generation = listingGeneration
+        let generation = listingGeneration, client = remote.client
         let data = try await remote.fetch("list", folder)
         let rows = try await Self.entries(data, folder: folder)
-        if generation == listingGeneration { children[folder] = rows }
+        if generation == listingGeneration && client == remote.client && !Task.isCancelled { children[folder] = rows }
     }
 
     nonisolated static func entries(_ data: Data, folder: String) async throws -> [ReviewNode] {
@@ -350,6 +507,18 @@ final class ReviewStore {
         return (result, previous)
     }
 
+    private func setStatus(_ status: (changes: [String: String], previous: [String: String])) {
+        changes = status.changes
+        previous = status.previous
+        directories = []
+        for name in changes.keys {
+            var folder = (name as NSString).deletingLastPathComponent
+            while !folder.isEmpty && directories.insert(folder).inserted {
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+        }
+    }
+
     func refresh(base newBase: String? = nil, path: String? = nil, reset: Bool = false, treeOnly: Bool = false) async {
         guard treeOnly || (!editing && !saving), newBase == nil || !hasDrafts else { return }
         let token = UUID()
@@ -372,15 +541,7 @@ final class ReviewStore {
             }
             guard token == epoch else { return }
             base = compare
-            changes = status.changes
-            previous = status.previous
-            directories = []
-            for name in changes.keys {
-                var folder = (name as NSString).deletingLastPathComponent
-                while !folder.isEmpty && directories.insert(folder).inserted {
-                    folder = (folder as NSString).deletingLastPathComponent
-                }
-            }
+            setStatus(status)
             cache.removeAllObjects()
             if reset {
                 listingGeneration = UUID()
@@ -434,9 +595,7 @@ final class ReviewStore {
 
     func checkpoint() async {
         do {
-            let data = try await remote.fetch("snapshot")
-            snapshot = String(decoding: data, as: UTF8.self).trimmingCharacters(
-                in: .whitespacesAndNewlines)
+            snapshot = try await remote.record(agent: nil, target: workspace?.desk?.session?.voiceTarget).id
             await refresh(base: snapshot)
         } catch { self.error = error.localizedDescription }
     }
@@ -456,8 +615,10 @@ final class ReviewStore {
         editing = true
     }
 
-    func dev(_ value: UInt16) {
+    func dev(_ value: UInt16, route: String = "/") {
+        routes[value] = route.hasPrefix("/") ? route : "/"
         activate(ReviewTab(port: value))
+        browser?.resume(remote: remote, path: route)
     }
 
     func select(_ tab: ReviewTab) {
@@ -469,6 +630,7 @@ final class ReviewStore {
         pending?.cancel()
         pending = nil
         epoch = UUID()
+        linkedRange = nil
         readFailed = false
         rendered = nil
         editing = false
@@ -497,16 +659,19 @@ final class ReviewStore {
             return
         }
         if let current = currentTab {
+            if let position = capturePosition?() { positions[file, default: [:]][mode] = position }
             tabModes[current] = mode
             // Only HTML uses the isolated local HTTP server. Script permission
             // for SVG and development servers expires when leaving the tab.
-            if !isHTML { scriptOverrides[current] = nil }
+            if !isHTML && port == 0 { scriptOverrides[current] = nil }
             if isDirty(current) { drafts[current] = Draft(original: bytes, text: draft) }
         }
         resetDocument()
         if !tabs.contains(tab) { tabs.append(tab) }
+        _ = documentID(tab)
         file = tab.path
         port = tab.port
+        if let workspace { workspace.desk?.tools.remember(.document(workspace.id, tab)) }
         if port != 0 {
             mode = .preview
         } else if let edit = drafts.removeValue(forKey: tab) {
@@ -523,7 +688,7 @@ final class ReviewStore {
         }
     }
 
-    func close(_ targets: Set<ReviewTab>, discardingDrafts: Bool = false) {
+    func close(_ targets: Set<ReviewTab>, discardingDrafts: Bool = false, moving: Bool = false) {
         guard !saving, discardingDrafts || !targets.contains(where: isDirty) else { return }
         let active = currentTab
         let next = active.flatMap { tab -> ReviewTab? in
@@ -532,6 +697,11 @@ final class ReviewStore {
         }
         tabs.removeAll { targets.contains($0) }
         for tab in targets {
+            pinned.remove(tab)
+            browsers.removeValue(forKey: tab)?.stop()
+            documents[tab] = nil
+            conflicts.remove(tab)
+            if tab.port != 0 { routes[tab.port] = nil }
             tabModes[tab] = nil
             scriptOverrides[tab] = nil
             drafts[tab] = nil
@@ -541,6 +711,7 @@ final class ReviewStore {
             resetDocument()
             if let next { select(next) }
         }
+        if !moving { workspace?.collapse(self) }
     }
 
     func deletionError(for row: ReviewNode) -> String? {
@@ -550,7 +721,9 @@ final class ReviewStore {
         guard base != "last", row.validPath else {
             return String(localized: "This item can’t be deleted.")
         }
-        if tabs.contains(where: { $0.port == 0 && row.contains($0.path) && isDirty($0) }) {
+        if (workspace?.all ?? [self]).contains(where: { group in
+            group.tabs.contains(where: { $0.port == 0 && row.contains($0.path) && group.isDirty($0) })
+        }) {
             return String(localized: "Save or discard unsaved changes in this item before deleting it.")
         }
         return nil
@@ -571,7 +744,7 @@ final class ReviewStore {
         }
         await refresh(reset: row.name == ".gitignore", treeOnly: true)
         saving = false
-        didDelete(row)
+        for group in workspace?.all ?? [self] { group.didDelete(row) }
     }
 
     func didMove(_ row: ReviewNode, to destination: String) {
@@ -586,6 +759,10 @@ final class ReviewStore {
         for (index, tab) in tabs.enumerated() where tab.port == 0 && row.contains(tab.path) {
             let next = ReviewTab(moved(tab.path))
             tabs[index] = next
+            if pinned.remove(tab) != nil { pinned.insert(next) }
+            browsers.removeValue(forKey: tab)?.stop()
+            documents[next] = documents.removeValue(forKey: tab)
+            if conflicts.remove(tab) != nil { conflicts.insert(next) }
             tabModes[next] = tabModes.removeValue(forKey: tab)
             drafts[next] = drafts.removeValue(forKey: tab)
             scriptOverrides[next] = scriptOverrides.removeValue(forKey: tab)
@@ -613,7 +790,9 @@ final class ReviewStore {
         close(Set(tabs.filter { $0.port == 0 && row.contains($0.path) }))
     }
 
-    func show(_ value: ReviewMode) {
+    func show(_ value: ReviewMode) { show(value, silent: false) }
+
+    func show(_ value: ReviewMode, silent: Bool) {
         guard !editing, port == 0, !file.isEmpty else { return }
         pending?.cancel()
         epoch = UUID()
@@ -669,7 +848,7 @@ final class ReviewStore {
                 if Task.isCancelled { return }
                 rendered = nil
                 readFailed = true
-                self.error = error.localizedDescription
+                if !silent { self.error = error.localizedDescription }
             }
             loading = false
         }
@@ -683,12 +862,55 @@ final class ReviewStore {
             let text = draft
             guard text.utf8.count <= 2 << 20 else { throw ErhuError.server(String(localized: "The edited file exceeds 2 MiB.")) }
             _ = try await remote.fetch("save", file, original: bytes, replacement: Data(text.utf8))
-            editing = false
+            editing = draft != text
+            if let currentTab { conflicts.remove(currentTab) }
             bytes = Data(text.utf8)
             cache.removeAllObjects()
             source = text
             saving = false
             await refresh(reset: (file as NSString).lastPathComponent == ".gitignore")
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+extension ReviewStore {
+    func apply(_ event: WorkspaceWatchEvent, listFolders: Bool) async {
+        let client = remote.client, selectedBase = base
+        func valid() -> Bool { !Task.isCancelled && client == remote.client && selectedBase == base }
+        if listFolders {
+            if project?.git == true, let data = try? await remote.fetch("changes", base: base), valid() {
+                setStatus(Self.status(data))
+            }
+            for folder in event.folders(expanded).sorted() {
+                guard valid() else { return }
+                try? await list(folder)
+            }
+        }
+        guard valid() else { return }
+        if event.overflow || event.paths.isEmpty { cache.removeAllObjects() }
+        for path in event.paths {
+            cache.removeObject(forKey: ("read:" + path) as NSString)
+            cache.removeObject(forKey: ("lastFile:" + path) as NSString)
+        }
+        for tab in tabs where isDirty(tab) && event.affects(tab.path) {
+            let original = tab == currentTab ? bytes : drafts[tab]?.original
+            let disk = try? await remote.fetch("read", tab.path)
+            guard valid() else { return }
+            if isDirty(tab), disk != original { conflicts.insert(tab) }
+            else { conflicts.remove(tab) }
+        }
+        guard !saving, !loading, !file.isEmpty, port == 0, !editing, valid(),
+              event.affects(file) || mode == .diff && event.git else { return }
+        if isHTML && mode == .preview { browser?.refresh(remote) }
+        show(modes.contains(mode) ? mode : modes.first ?? .source, silent: true)
+    }
+
+    func compareExternal() async {
+        let tab = currentTab
+        do {
+            let data = try await remote.fetch("read", file)
+            guard tab == currentTab, editing else { return }
+            externalText = String(decoding: data, as: UTF8.self)
         } catch { self.error = error.localizedDescription }
     }
 }

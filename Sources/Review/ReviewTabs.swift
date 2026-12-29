@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ReviewTabs: View {
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsWindows
     let store: ReviewStore
     let select: (ReviewTab) -> Void
     let close: (Set<ReviewTab>) -> Void
@@ -16,17 +18,65 @@ struct ReviewTabs: View {
                     HStack(spacing: 1) {
                         ForEach(store.tabs, id: \.self) { tab in
                             ReviewTabButton(
-                                tab: tab, qualifier: tab.qualifier(among: names[tab.name] ?? []),
-                                selected: store.currentTab == tab, dirty: store.isDirty(tab),
+                                groupID: store.groupID, tab: tab, qualifier: tab.qualifier(among: names[tab.name] ?? []),
+                                pinned: store.pinned.contains(tab), selected: store.currentTab == tab, dirty: store.isDirty(tab),
                                 select: { select(tab) }, close: { close([tab]) }
                             )
+                            .modifier(TabDropEdge(type: TabMovement.document, scroll: { after in
+                                guard let index = store.tabs.firstIndex(of: tab) else { return }
+                                let next = index + (after ? 1 : -1)
+                                if store.tabs.indices.contains(next) { proxy.scrollTo(store.tabs[next]) }
+                            }, dropped: { after in
+                                guard let project = store.workspace, let drag = TabMovement.documentDrag,
+                                      let source = project.all.first(where: { $0.groupID == drag.group }) else { return false }
+                                TabMovement.documentDrag = nil
+                                return project.move(drag.tab, from: source, to: store, anchor: tab, after: after)
+                            }))
                             .reviewPathMenu(
                                 tab.port == 0 ? tab.path : nil, store: store,
                                 onDelete: store.base == "last" || store.changes[tab.path] == "D" ? nil : {
                                     requestDelete(ReviewNode(id: tab.path, dir: false))
                                 }
                             ) {
-                                Button("Close Tab", systemImage: "xmark") { close([tab]) }
+                                Button(store.pinned.contains(tab) ? "Unpin Tab" : "Pin Tab",
+                                       systemImage: store.pinned.contains(tab) ? "pin.slash" : "pin") { store.togglePin(tab) }
+                                if let index = store.tabs.firstIndex(of: tab) {
+                                    if index > 0 {
+                                        Button("Move Left", systemImage: "arrow.left") {
+                                            store.move(tab, relativeTo: store.tabs[index - 1], after: false)
+                                        }
+                                    }
+                                    if index + 1 < store.tabs.count {
+                                        Button("Move Right", systemImage: "arrow.right") {
+                                            store.move(tab, relativeTo: store.tabs[index + 1], after: true)
+                                        }
+                                    }
+                                }
+                                if supportsWindows {
+                                    Button("Move to New Window", systemImage: "macwindow.badge.plus") {
+                                        WorkspaceWindow(source: store, tab: tab)?.request(openWindow)
+                                    }
+                                }
+                                if let project = store.workspace {
+                                    if let other = project.groups.first(where: { $0 !== store }) {
+                                        Button("Move to Other Group", systemImage: "rectangle.2.swap") {
+                                            _ = project.move(tab, from: store, to: other)
+                                        }
+                                    } else if store.tabs.count > 1 {
+                                        if project.canStack {
+                                            Button("Split Below", systemImage: "rectangle.split.1x2") {
+                                                _ = project.move(tab, from: store, to: store, edge: .bottom)
+                                            }
+                                        }
+                                        if project.canTile {
+                                            Button("Split Right", systemImage: "rectangle.split.2x1") {
+                                                _ = project.move(tab, from: store, to: store, edge: .right)
+                                            }
+                                        }
+                                    }
+                                }
+                                Divider()
+                                Button("Close Tab", systemImage: "xmark") { close([tab]) }.disabled(store.pinned.contains(tab))
                                 if store.tabs.count > 1 {
                                     Button("Close Other Tabs", systemImage: "rectangle.stack.minus") {
                                         close(Set(store.tabs).subtracting([tab]))
@@ -80,8 +130,10 @@ struct ReviewTabs: View {
 }
 
 private struct ReviewTabButton: View {
+    let groupID: UUID
     let tab: ReviewTab
     let qualifier: String?
+    let pinned: Bool
     let selected: Bool
     let dirty: Bool
     let select: () -> Void
@@ -116,15 +168,22 @@ private struct ReviewTabButton: View {
             .accessibilityLabel(dirty ? String(localized: "\(tab.path), unsaved") : tab.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .help(tab.path)
+            .tabHandle(TabMovement.document, select: select) {
+                TabMovement.documentDrag = (groupID, tab)
+            }
 
             Button(action: close) {
-                if dirty && !hoveringClose {
+                if pinned {
+                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(dirty ? Color.orange : WorkspaceTheme.accent)
+                } else if dirty && !hoveringClose {
                     Circle().fill(ReviewMetrics.accent).frame(width: 8, height: 8)
                 } else {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                 }
             }
+            .disabled(pinned)
+            .accessibilityHidden(pinned)
             .buttonStyle(ReviewTabCloseStyle(hovering: hoveringClose, emphasized: selected || hovering))
             .onHover { hoveringClose = $0 }
             .help("Close \(tab.path)").accessibilityLabel("Close \(tab.path)")

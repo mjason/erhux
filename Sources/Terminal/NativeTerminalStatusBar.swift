@@ -5,7 +5,12 @@ struct NativeTerminalStatusBar: View {
     let snapshot: NativeStatusSnapshot
     let session: TerminalSession
     let voice: VoiceInput
+    var split: ((UInt64, Bool) -> Void)?
     @State private var details: Details?
+
+    @State private var name = ""
+    @State private var renameID: UInt64?
+    @State private var closeID: UInt64?
 
     private enum Details: Hashable, Identifiable {
         case connection
@@ -29,7 +34,22 @@ struct NativeTerminalStatusBar: View {
                 .frame(minWidth: 186, maxWidth: 320, alignment: .leading)
                 .presentationCompactAdaptation(.popover)
         }
-        .onChange(of: snapshot.version.epoch) { _, _ in details = nil }
+        .onChange(of: snapshot.version.epoch) { _, _ in
+            details = nil
+            closeID = nil
+            renameID = nil
+        }
+        .alert("Rename Tab", isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } }), presenting: renameID) { id in
+            TextField("Name", text: $name)
+            Button("Rename") { change(id, .rename(name)) }
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.unicodeScalars.count > 256)
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Close this terminal and its running processes?", isPresented: Binding(
+            get: { closeID != nil }, set: { if !$0 { closeID = nil } }), titleVisibility: .visible, presenting: closeID
+        ) { id in
+            Button("Close Tab", role: .destructive) { change(id, .close) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Terminal Status Bar")
     }
@@ -41,8 +61,27 @@ struct NativeTerminalStatusBar: View {
                     StatusGlassGroup {
                         HStack(spacing: 5) {
                             ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
-                                tabButton(tab, index: index, height: size.height,
-                                          maxWidth: tabWidth(in: size.width))
+                                let button = tabButton(tab, index: index, height: size.height,
+                                                       maxWidth: tabWidth(in: size.width))
+                                if snapshot.canMoveTab {
+                                    button.tabHandle(TabMovement.terminal, select: {
+                                        session.chooseTab(tab.id, epoch: snapshot.version.epoch)
+                                    }) {
+                                        TabMovement.terminalDrag = .init(owner: session.connectionID,
+                                                                         epoch: snapshot.version.epoch, id: tab.id)
+                                    }
+                                    .modifier(TabDropEdge(type: TabMovement.terminal, scroll: { after in
+                                        let next = index + (after ? 1 : -1)
+                                        if snapshot.tabs.indices.contains(next) { proxy.scrollTo(snapshot.tabs[next].id) }
+                                    }, dropped: { after in
+                                        guard let drag = TabMovement.terminalDrag,
+                                              drag.owner == session.connectionID, drag.epoch == snapshot.version.epoch,
+                                              drag.id != tab.id else { return false }
+                                        TabMovement.terminalDrag = nil
+                                        change(drag.id, .move(anchor: tab.id, after: after))
+                                        return true
+                                    }))
+                                } else { button }
                             }
                         }
                         .padding(.horizontal, 2)
@@ -100,7 +139,7 @@ struct NativeTerminalStatusBar: View {
         Menu {
             ForEach(Array(snapshot.tabs.enumerated()), id: \.element.id) { index, tab in
                 Button {
-                    session.selectTab(tab.id, epoch: snapshot.version.epoch)
+                    session.chooseTab(tab.id, epoch: snapshot.version.epoch)
                 } label: {
                     Text(verbatim: "\(index + 1)  \(snapshot.tabTitle(at: index))")
                     if tab.id == snapshot.activeTabID { Image(systemName: "checkmark") }
@@ -120,6 +159,10 @@ struct NativeTerminalStatusBar: View {
     }
     #endif
 
+    private func change(_ id: UInt64, _ action: TerminalTabAction) {
+        session.changeTab(id, epoch: snapshot.version.epoch, action: action)
+    }
+
     private func tabButton(_ tab: NativeStatusSnapshot.Tab, index: Int, height: CGFloat, maxWidth: CGFloat) -> some View {
         let title = snapshot.tabTitle(at: index)
         let selected = snapshot.activeTabID == tab.id
@@ -128,14 +171,20 @@ struct NativeTerminalStatusBar: View {
         let subtitle = tab.processName == title ? nil : tab.processName
         let description = [subtitle, tab.cwd, activity?.description].compactMap { $0 }.joined(separator: " · ")
         return Button {
-            session.selectTab(tab.id, epoch: snapshot.version.epoch)
+            session.chooseTab(tab.id, epoch: snapshot.version.epoch)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(index + 1, format: .number)
                     .monospacedDigit()
                     .foregroundStyle(selected ? WorkspaceTheme.accent : WorkspaceTheme.secondary)
-                TerminalStatusIcon(icon: TerminalProcessIcon(processName: tab.processName))
-                    .foregroundStyle(WorkspaceTheme.secondary)
+                let style = session.tabStyles.style(snapshot, tab.id)
+                if let symbol = style.icon ?? (style.pinned ? "pin.fill" : nil) {
+                    Image(systemName: symbol).foregroundStyle(style.tint)
+                } else {
+                    TerminalStatusIcon(icon: TerminalProcessIcon(processName: tab.processName))
+                        .foregroundStyle(style.tint)
+                }
+                if style.pinned && style.icon != nil { Image(systemName: "pin.fill").font(.caption2) }
                 Text(verbatim: title)
                     .truncationMode(.middle)
                 if selecting {
@@ -167,6 +216,47 @@ struct NativeTerminalStatusBar: View {
         .accessibilityValue(selecting ? String(localized: "Switching") : description)
         .help(description.isEmpty ? title : "\(title) · \(description)")
         .contextMenu {
+            let styles = session.tabStyles
+            let style = styles.style(snapshot, tab.id)
+            if let split {
+                Button("Split Right", systemImage: "rectangle.split.2x1") { split(tab.id, false) }
+                    .disabled(snapshot.tabs.count < 2)
+                Button("Split Below", systemImage: "rectangle.split.1x2") { split(tab.id, true) }
+                    .disabled(snapshot.tabs.count < 2)
+                Divider()
+            }
+            Button(style.pinned ? "Unpin Tab" : "Pin Tab", systemImage: style.pinned ? "pin.slash" : "pin") {
+                styles.edit(snapshot, tab.id) { $0.pinned.toggle() }
+            }
+            Menu("Tab Appearance", systemImage: "paintpalette") {
+                ForEach(TerminalTabStyles.Icon.allCases, id: \.self) { icon in
+                    Button { styles.edit(snapshot, tab.id) { $0.symbol = icon } } label: {
+                        Label(icon.title, systemImage: icon.rawValue)
+                    }
+                }
+                Divider()
+                ForEach(TerminalTabStyles.Tint.allCases, id: \.self) { color in
+                    Button { styles.edit(snapshot, tab.id) { $0.color = color } } label: {
+                        Label(color.title, systemImage: style.color == color ? "checkmark.circle.fill" : "circle.fill")
+                            .foregroundStyle(color.color)
+                    }
+                }
+            }
+            if snapshot.canMoveTab {
+                if index > 0 {
+                    Button("Move Left", systemImage: "arrow.left") {
+                        change(tab.id, .move(anchor: snapshot.tabs[index - 1].id, after: false))
+                    }
+                }
+                if index + 1 < snapshot.tabs.count {
+                    Button("Move Right", systemImage: "arrow.right") {
+                        change(tab.id, .move(anchor: snapshot.tabs[index + 1].id, after: true))
+                    }
+                }
+                Button("Rename Tab", systemImage: "pencil") { name = title; renameID = tab.id }
+                Button("Close Tab", systemImage: "xmark", role: .destructive) { closeID = tab.id }.disabled(style.pinned)
+                Divider()
+            }
             Button("Tab Details", systemImage: "info.circle") { details = .tab(tab.id) }
             if let path = tab.cwd {
                 Button("Copy Full Path", systemImage: "doc.on.doc") {
@@ -466,7 +556,7 @@ private struct StatusCapsule: ViewModifier {
     }
 }
 
-private extension NativeStatusSnapshot.Activity {
+extension NativeStatusSnapshot.Activity {
     var description: String? {
         let label: String
         switch state {
@@ -477,6 +567,6 @@ private extension NativeStatusSnapshot.Activity {
         case nil: return nil
         }
         let percentage = progress.map { "\($0.formatted(.percent.scale(1)))" }
-        return [app, label, percentage].compactMap { $0 }.joined(separator: " · ")
+        return [app, reason ?? label, percentage, message].compactMap { $0 }.joined(separator: " · ")
     }
 }

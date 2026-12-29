@@ -11,6 +11,8 @@ final class WorkspacePortTunnel: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.erhux.port-tunnel")
     private var listener: NWListener?
     private var handledStart = false
+    private var stopped = false
+    var isRunning: Bool { lock.withLock { !stopped && listener != nil } }
     private var tunnel: NetworkConnection<QUIC>?
     private var controlTask: Task<Void, Never>?
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
@@ -23,6 +25,14 @@ final class WorkspacePortTunnel: @unchecked Sendable {
 
     /// Starts the local loopback listener and returns the bound `http://127.0.0.1:<localPort>` URL.
     func start() async throws -> URL {
+        try await withTaskCancellationHandler {
+            do { return try await bind() }
+            catch { stop(); throw error }
+        } onCancel: { [weak self] in self?.stop() }
+    }
+
+    private func bind() async throws -> URL {
+        try Task.checkCancellation()
         let quic = remote.profile.makeTunnel()
         let control = try await ErhuOperationStream(quic.openStream())
         let req = ReviewRemote.Request(
@@ -34,24 +44,19 @@ final class WorkspacePortTunnel: @unchecked Sendable {
         guard ack.kind == .accept else {
             throw ErhuError.unexpectedFrame
         }
-        lock.lock()
-        self.tunnel = quic
-        lock.unlock()
 
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
-        lock.lock()
-        self.listener = listener
-        lock.unlock()
 
         let localPort: NWEndpoint.Port = try await withCheckedThrowingContinuation { continuation in
-            listener.stateUpdateHandler = { [weak self] state in
+            // NWListener delivers all state callbacks serially on queue.
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, !self.handledStart else { return }
                 switch state {
                 case .ready:
                     self.handledStart = true
-                    if let port = listener.port {
+                    if let port = listener?.port {
                         continuation.resume(returning: port)
                     } else {
                         continuation.resume(throwing: ErhuError.disconnected)
@@ -69,7 +74,12 @@ final class WorkspacePortTunnel: @unchecked Sendable {
             listener.newConnectionHandler = { [weak self] connection in
                 self?.accept(connection)
             }
-            listener.start(queue: queue)
+            lock.withLock {
+                self.tunnel = quic
+                self.listener = listener
+                listener.start(queue: queue)
+                if stopped { listener.cancel() }
+            }
         }
 
         // Keep the control stream open and send lightweight heartbeats before the 30s QUIC idle timeout.
@@ -92,9 +102,10 @@ final class WorkspacePortTunnel: @unchecked Sendable {
             }
             self?.stop()
         }
-        lock.lock()
-        self.controlTask = controlTask
-        lock.unlock()
+        try lock.withLock {
+            guard !stopped else { controlTask.cancel(); throw CancellationError() }
+            self.controlTask = controlTask
+        }
 
         guard let url = URL(string: "http://127.0.0.1:\(localPort.rawValue)/") else {
             stop()
@@ -105,6 +116,7 @@ final class WorkspacePortTunnel: @unchecked Sendable {
 
     func stop() {
         lock.lock()
+        stopped = true
         let control = controlTask
         controlTask = nil
         let activeListener = listener
@@ -123,30 +135,23 @@ final class WorkspacePortTunnel: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        lock.lock()
-        let quic = tunnel
-        lock.unlock()
-        guard let quic else {
-            connection.cancel()
-            return
-        }
-        let id = UUID()
-        connection.start(queue: queue)
-        let task = Task { [weak self] in
-            defer {
+        lock.withLock {
+            guard let quic = tunnel, !stopped, activeTasks.count < 30 else {
                 connection.cancel()
-                self?.removeTask(id)
+                return
             }
-            do {
-                let stream = try await quic.openStream()
-                try await Self.pipe(local: connection, quic: stream)
-            } catch {
-                // Connection closed or remote stream reset.
+            let id = UUID()
+            connection.start(queue: queue)
+            activeTasks[id] = Task { [weak self] in
+                defer { connection.cancel(); self?.removeTask(id) }
+                await withTaskCancellationHandler {
+                    do {
+                        let stream = try await quic.openStream()
+                        try await Self.pipe(local: connection, quic: stream)
+                    } catch { connection.cancel() }
+                } onCancel: { connection.cancel() }
             }
         }
-        lock.lock()
-        activeTasks[id] = task
-        lock.unlock()
     }
 
     private func removeTask(_ id: UUID) {
@@ -181,7 +186,13 @@ final class WorkspacePortTunnel: @unchecked Sendable {
                     }
                 }
             }
-            try await group.waitForAll()
+            do {
+                while let _ = try await group.next() {}
+            } catch {
+                local.cancel()
+                group.cancelAll()
+                throw error
+            }
         }
     }
 

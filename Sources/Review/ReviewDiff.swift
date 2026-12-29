@@ -6,6 +6,8 @@ struct ReviewDiff {
         let line: NSRange
         let prefix: Int
         let flag: String
+        var oldLine: Int?
+        var newLine: Int?
     }
     private(set) var rows = [Row]()
     var display = ""
@@ -56,7 +58,7 @@ struct ReviewDiff {
                 rows.append(
                     Row(
                         line: NSRange(location: offset, length: value.utf16.count), prefix: prefix.utf16.count,
-                        flag: flag))
+                        flag: flag, oldLine: flag == "+" ? nil : left, newLine: flag == "-" ? nil : right))
             }
             display += value
             offset += value.utf16.count

@@ -31,6 +31,8 @@ enum PreviewBridge {
         let tunnel = remote.profile.makeTunnel()
         defer { withExtendedLifetime(tunnel) {} }
         let stream = try await ErhuOperationStream(tunnel.openStream())
+        // A static site can sit open longer than the remote QUIC idle timeout.
+        tunnel.keepalive = .seconds(10)
         let req = ReviewRemote.Request(
             client: remote.client, op: "preview", cwd: remote.root, path: path, base: "HEAD",
             previous: "", original: 0, port: 0, dir: nil, destination: nil, overwrite: nil)

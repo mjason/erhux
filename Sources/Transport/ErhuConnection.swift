@@ -67,6 +67,9 @@ final class ErhuConnection: @unchecked Sendable {
     private var statusChannelClosed = false
     private var statusWriter: AsyncStream<ErhuFrame>.Continuation?
     private var statusSnapshot: NativeStatusSnapshot?
+    typealias Delivery = @MainActor @Sendable (Bool) -> Void
+    private var pendingInput: (id: UInt32, reply: Delivery)?
+    private var pendingMutation: UInt32?
     private var nextStatusRequestID: UInt32 = 0
     private var pendingTabRequest: UInt32?
     private var sawAttachResponse = false
@@ -116,14 +119,46 @@ final class ErhuConnection: @unchecked Sendable {
         return .attach(token: token, size: grid, name: name, capabilities: capabilities, resumeID: resumeID)
     }
 
-    func sendInput(_ bytes: Data) {
+    func sendInput(_ bytes: Data, accepted: Delivery? = nil) {
         queue.async { [self] in
-            guard attached, !detaching, !ended else { return }
+            var queued = false
+            defer {
+                if let accepted { Task { @MainActor [queued] in accepted(queued) } }
+            }
+            guard attached, !detaching, !ended, !bytes.isEmpty else { return }
             for offset in stride(from: 0, to: bytes.count, by: ErhuFrame.maxPayload) {
                 let end = min(offset + ErhuFrame.maxPayload, bytes.count)
-                send(ErhuFrame(kind: .input, payload: bytes.subdata(in: offset..<end)))
+                guard send(ErhuFrame(kind: .input, payload: bytes.subdata(in: offset..<end))) else { return }
+            }
+            queued = true
+        }
+    }
+
+    func sendTaskInput(_ input: TaskInput, to target: VoiceTarget, reply: @escaping Delivery) {
+        queue.async { [self] in
+            nextStatusRequestID &+= 1
+            let request = nextStatusRequestID
+            guard attached, !detaching, !ended, enabledCapabilities.contains(.taskInput),
+                  pendingInput == nil, pendingTabRequest == nil, !statusChannelClosed, let statusWriter,
+                  let epoch = target.epoch, let tab = target.tab, let snapshot = statusSnapshot,
+                  snapshot.version.epoch == epoch, snapshot.activeTabID == tab, snapshot.session == target.session,
+                  let frame = input.frame(requestID: request, epoch: epoch, tab: tab),
+                  case .enqueued = statusWriter.yield(frame) else {
+                Task { @MainActor in reply(false) }
+                return
+            }
+            pendingInput = (request, reply)
+            queue.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, pendingInput?.id == request else { return }
+                finishTaskInput(false)
             }
         }
+    }
+
+    private func finishTaskInput(_ ok: Bool) {
+        guard let pendingInput else { return }
+        self.pendingInput = nil
+        Task { @MainActor in pendingInput.reply(ok) }
     }
 
     @available(macOS 26, iOS 26, *)
@@ -158,6 +193,28 @@ final class ErhuConnection: @unchecked Sendable {
             nextStatusRequestID &+= 1
             pendingSPC.insert(nextStatusRequestID)
             statusWriter.yield(.spcAction(requestID: nextStatusRequestID, target: target, path: path))
+        }
+    }
+
+    func changeTab(_ id: UInt64, epoch: UInt64, action: TerminalTabAction) {
+        queue.async { [self] in
+            guard attached, !detaching, !ended, enabledCapabilities.contains(.tabActions),
+                  !statusChannelClosed, let statusWriter, let statusSnapshot, statusSnapshot.canMoveTab,
+                  statusSnapshot.version.epoch == epoch, statusSnapshot.tabs.contains(where: { $0.id == id })
+            else { return }
+            nextStatusRequestID &+= 1
+            let request = nextStatusRequestID
+            guard pendingMutation == nil, let frame = action.frame(requestID: request, epoch: epoch, tab: id) else {
+                report(.tabSelectionFailed(String(localized: "Couldn’t update this tab.")))
+                return
+            }
+            pendingMutation = request
+            statusWriter.yield(frame)
+            queue.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, pendingMutation == request else { return }
+                pendingMutation = nil
+                report(.tabSelectionFailed(ErhuError.timeout.localizedDescription))
+            }
         }
     }
 
@@ -246,16 +303,17 @@ final class ErhuConnection: @unchecked Sendable {
         stream.start(queue: queue)
     }
 
-    private func send(_ frame: ErhuFrame, finish: Bool = false) {
+    @discardableResult private func send(_ frame: ErhuFrame, finish: Bool = false) -> Bool {
         if let outbound {
-            outbound.yield(TunnelWrite(frame: frame, finish: finish))
-            return
+            if case .enqueued = outbound.yield(TunnelWrite(frame: frame, finish: finish)) { return true }
+            return false
         }
-        guard let stream else { return }
+        guard let stream else { return false }
         stream.send(content: frame.encoded, contentContext: finish ? .finalMessage : .defaultMessage,
                     isComplete: true, completion: .contentProcessed { [weak self, weak stream] error in
             if let self, let stream, self.stream === stream, let error { self.legacyStreamFailed(error, from: stream) }
         })
+        return true
     }
 
     private func receive() {
@@ -507,6 +565,8 @@ final class ErhuConnection: @unchecked Sendable {
         var snapshot = incoming
         if attached && !nativeSPCEnabled { snapshot.spc = nil }
         if attached && !nativeStatusEnabled { return }
+        if attached && !enabledCapabilities.contains(.tabActions) { snapshot.canMoveTab = false }
+        if statusSnapshot?.version.epoch != snapshot.version.epoch { pendingMutation = nil }
         if statusSnapshot?.version.epoch != snapshot.version.epoch, pendingTabRequest != nil {
             pendingTabRequest = nil
             report(.selectingTab(nil))
@@ -519,8 +579,14 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     private func acceptStatusResult(_ result: NativeStatusResult) {
+        if pendingInput?.id == result.requestId { finishTaskInput(result.status == .ok); return }
         if pendingSPC.remove(result.requestId) != nil {
             if result.status != .ok { report(.spcFailed) }
+            return
+        }
+        if pendingMutation == result.requestId {
+            pendingMutation = nil
+            if result.status != .ok { report(.tabSelectionFailed(String(localized: "Couldn’t update this tab."))) }
             return
         }
         guard nativeStatusEnabled, pendingTabRequest == result.requestId else { return }
@@ -534,9 +600,11 @@ final class ErhuConnection: @unchecked Sendable {
     }
 
     private func clearStatusChannel() {
+        finishTaskInput(false)
         statusWriter?.finish()
         statusWriter = nil
         statusSnapshot = nil
+        pendingMutation = nil
         enabledCapabilities.subtract(.nativeUI)
         pendingSPC.removeAll()
         pendingTabRequest = nil
@@ -626,6 +694,7 @@ final class ErhuConnection: @unchecked Sendable {
             negotiatesInputMethod = negotiatesInputMethod && enabled.contains(.inputMethod)
             enabledCapabilities = enabled
             if !nativeSPCEnabled { statusSnapshot?.spc = nil }
+            if !enabledCapabilities.contains(.tabActions) { statusSnapshot?.canMoveTab = false }
             if !nativeStatusEnabled { clearStatusChannel() }
             try finishAttach(name: name, resumeID: returnedID)
         case (.terminal, .takeoverResult) where attached:

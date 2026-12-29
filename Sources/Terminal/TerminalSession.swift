@@ -86,8 +86,14 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         let target: TerminalLinkTarget
     }
 
+    var followUps = FollowUpQueue()
+    @ObservationIgnored private var checkpointing: UUID?
+    @ObservationIgnored private var pendingInput = Data()
+    @ObservationIgnored private var pendingDraft: ErhuConnection.Delivery?
+    private(set) var checkpointNote: String?
+    static let autoCheckpoint = "erhu.skipPromptCheckpoints"
+    let tabStyles = TerminalTabStyles()
     var state = State.idle
-    var reviewPath: String?
     var pendingLink: PendingLink?
     var reviewRemote: ReviewRemote? {
         connection?.reviewRemote(directory: nativeStatus?.activeDirectory ?? "", client: clientName)
@@ -110,9 +116,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     private(set) var selectingTabID: UInt64?
     var tabSelectionError: String?
     private let outputQueue = DispatchQueue(label: "dev.erhux.terminal-output", qos: .userInitiated)
+    @ObservationIgnored var terminalShortcutsPaused = false
     @ObservationIgnored private var connection: ErhuConnection?
     @ObservationIgnored private var pendingPathCopy: CodexPathCopy?
-    private var connectionID = UUID()
+    private(set) var connectionID = UUID()
 
     var voiceTarget: VoiceTarget? {
         guard state == .attached, !closing, selectingTabID == nil else { return nil }
@@ -158,6 +165,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
     }
 
     func restoreWindow(_ window: TerminalResume.Window, profile: ServerProfile) {
+        tabStyles.use(endpoint: profile.endpoint)
         self.profile = profile
         lastSession = window.session
         lastTab = window.tab
@@ -319,11 +327,34 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         outputQueue.sync { feedSender.feed(text: "\u{1b}c") }
     }
 
+    func changeTab(_ id: UInt64, epoch: UInt64, action: TerminalTabAction) {
+        guard let snapshot = keyboardTabStatus, snapshot.version.epoch == epoch, snapshot.canMoveTab else { return }
+        if case .move(let anchor, _) = action, !snapshot.tabs.contains(where: { $0.id == anchor }) { return }
+        connection?.changeTab(id, epoch: epoch, action: action)
+    }
+
+    @ObservationIgnored weak var splitPartner: TerminalSession?
+
+    // User selection keeps two different tabs visible. Explicit restore and
+    // drag operations manage both targets themselves and use selectTab directly.
+    func chooseTab(_ tabID: UInt64, epoch: UInt64) {
+        guard let state = keyboardTabStatus, state.version.epoch == epoch,
+              state.tabs.contains(where: { $0.id == tabID }) else { return }
+        if let partner = splitPartner, let other = partner.keyboardTabStatus,
+           other.session == state.session, other.activeTabID == tabID,
+           let previous = state.activeTabID, previous != tabID,
+           other.tabs.contains(where: { $0.id == previous }) {
+            guard selectingTabID == nil, partner.selectingTabID == nil else { return }
+            partner.selectTab(previous, epoch: other.version.epoch)
+        }
+        selectTab(tabID, epoch: epoch)
+    }
+
     func selectTab(_ tabID: UInt64, epoch: UInt64) {
         closeSPC()
         guard state == .attached, !closing else { return }
         // Release selection and restore scrolling even between session snapshots.
-        if nativeStatus?.activeTabID != tabID { cancelAttachmentPaste() }
+        if nativeStatus?.activeTabID != tabID { cancelAttachmentPaste(); followUps.pause() }
         guard nativeStatus?.version.epoch == epoch else { return }
         #if os(macOS)
         terminal.window?.makeFirstResponder(terminal)
@@ -333,21 +364,21 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     var keyboardTabStatus: NativeStatusSnapshot? {
         guard state == .attached, !closing, nativeStatus?.hasTabs == true else { return nil }
-        return nativeStatus
+        return nativeStatus.map(tabStyles.ordered)
     }
 
-    #if os(macOS)
     @discardableResult
     func selectTab(using shortcut: TerminalTabShortcut) -> Bool {
-        guard let snapshot = keyboardTabStatus, let id = shortcut.tabID(in: snapshot) else { return false }
+        guard !terminalShortcutsPaused, let snapshot = keyboardTabStatus, let id = shortcut.tabID(in: snapshot) else { return false }
         if selectingTabID == nil, id != snapshot.activeTabID {
-            selectTab(id, epoch: snapshot.version.epoch)
+            chooseTab(id, epoch: snapshot.version.epoch)
         }
         return true
     }
-    #endif
 
     func disconnect() {
+        discardPendingInput()
+        followUps.pause()
         closeMonitor()
         closeSPC()
         cancelAttachmentPaste()
@@ -407,11 +438,13 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             let snapshot = incoming?.hasTabs == true ? incoming : nil
             if snapshot?.version.epoch != nativeStatus?.version.epoch ||
                 snapshot?.activeTabID != nativeStatus?.activeTabID {
+                discardPendingInput()
                 cancelAttachmentPaste()
             }
             if snapshot?.spc != spcMenu?.definition { closeSPC() }
             if snapshot == nil { closeMonitor() }
             nativeStatus = snapshot
+            followUps.changed(in: self)
             #if os(iOS)
             if let snapshot, !snapshot.session.isEmpty {
                 if restoreTab, snapshot.session == lastSession, let lastTab,
@@ -443,8 +476,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
             takingOver = false
             takeoverError = message
         case .operation(let operation):
-            if state == .attached, !closing { operations.append(operation) }
-            else { operation.reject() }
+            enqueueOperation(operation)
         case .closed(let code):
             #if os(iOS)
             cancelRecovery()
@@ -494,6 +526,11 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         }
     }
 
+    func enqueueOperation(_ operation: RemoteOperation) {
+        if state == .attached, !closing { operations.append(operation) }
+        else { operation.reject() }
+    }
+
     func dequeueOperation() -> RemoteOperation? {
         operations.isEmpty ? nil : operations.removeFirst()
     }
@@ -508,6 +545,7 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         takeoverNotice = nil
         clientName = ""
         resetNativeStatus()
+        operations.forEach { $0.reject() }
         operations.removeAll()
         connection = nil
         detachLifetime = nil
@@ -519,7 +557,9 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         supportsMonitor = false
         closeSPC()
         spcFailed = false
+        discardPendingInput()
         nativeStatus = nil
+        followUps.pause()
         selectingTabID = nil
         tabSelectionError = nil
     }
@@ -560,6 +600,13 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         return true
     }
     #endif
+
+    func feedbackImage(_ data: Data, to target: VoiceTarget) async throws -> String {
+        guard #available(macOS 26, iOS 26, *), let connection, voiceTarget == target else { throw ErhuError.disconnected }
+        let path = try await connection.uploadClipboard(.screenshot(data))
+        guard voiceTarget == target else { throw ErhuError.disconnected }
+        return path
+    }
 
     func retryPaste() {
         let uploads = failedUploads
@@ -699,7 +746,10 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         return true
     }
 
-    func sendKey(_ bytes: [UInt8]) { connection?.sendInput(Data(bytes)) }
+    func sendKey(_ bytes: [UInt8]) {
+        followUps.pause()
+        submitInput(Data(bytes))
+    }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         #if os(macOS)
@@ -720,7 +770,71 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
         if data.count == 1, data.first == UInt8(ascii: "c"), isCodexTab {
             pendingPathCopy = CodexPathCopy(terminal: terminal, changeCount: Self.clipboardChangeCount)
         }
-        connection?.sendInput(Data(data))
+        followUps.pause()
+        submitInput(Data(data))
+    }
+
+    func sendTaskInput(_ input: TaskInput, to target: VoiceTarget, reply: @escaping ErhuConnection.Delivery) {
+        guard let connection, target == voiceTarget, checkpointing == nil else { reply(false); return }
+        connection.sendTaskInput(input, to: target, reply: reply)
+    }
+
+    func sendDraft(_ bytes: [UInt8], to target: VoiceTarget, reply: @escaping ErhuConnection.Delivery) {
+        guard target == voiceTarget, checkpointing == nil else { reply(false); return }
+        submitInput(Data(bytes), draft: reply)
+    }
+
+    private func discardPendingInput() {
+        checkpointing = nil
+        pendingInput.removeAll()
+        let cancelled = pendingDraft
+        pendingDraft = nil
+        cancelled?(false)
+    }
+
+    // Delay Return itself, preserving the order of bytes typed while Git is
+    // taking the snapshot. A late result must never type into another tab.
+    private func submitInput(_ data: Data, draft: ErhuConnection.Delivery? = nil) {
+        guard state == .attached, !closing, let transport = connection else { draft?(false); return }
+        if checkpointing != nil {
+            if data == Data([3]) {
+                discardPendingInput()
+                connection?.sendInput(data)
+                return
+            }
+            pendingInput.append(data)
+            return
+        }
+        guard data.last == 13, !UserDefaults.standard.bool(forKey: Self.autoCheckpoint),
+              let target = voiceTarget, let tab = nativeStatus?.tabs.first(where: { $0.id == target.tab }),
+              let agent = tab.processName, FollowUpQueue.agent(agent), tab.activity?.state != .blocked,
+              let remote = reviewRemote, !remote.root.isEmpty else {
+            transport.sendInput(data, accepted: draft)
+            return
+        }
+        let key = UUID()
+        checkpointing = key
+        pendingInput = data
+        pendingDraft = draft
+        Task {
+            let issue: String?
+            do {
+                _ = try await remote.record(agent: agent, target: target)
+                issue = nil
+            } catch { issue = error.localizedDescription }
+            guard checkpointing == key else { return }
+            defer { discardPendingInput() }
+            guard target == voiceTarget, let live = nativeStatus?.tabs.first(where: { $0.id == target.tab }),
+                  live.cwd == tab.cwd, live.processName == agent, live.activity?.state != .blocked else {
+                tabSelectionError = String(localized: "Target changed during checkpoint. Input was not sent.")
+                return
+            }
+            checkpointNote = issue
+            guard transport === connection else { return }
+            let accepted = pendingDraft
+            pendingDraft = nil
+            transport.sendInput(pendingInput, accepted: accepted)
+        }
     }
 
     private var isCodexTab: Bool {
@@ -765,18 +879,6 @@ final class TerminalSession: Identifiable, TerminalViewDelegate {
 
     private func handleTerminalLink(_ target: TerminalLinkTarget) {
         pendingLink = PendingLink(target: target)
-        switch target {
-        case .remotePath(let raw, _, _):
-            reviewPath = raw
-        case .web(let url):
-            #if os(macOS)
-            NSWorkspace.shared.open(url)
-            #else
-            UIApplication.shared.open(url)
-            #endif
-        case .localPort:
-            break
-        }
     }
 
     func clipboardCopy(source: TerminalView, content: Data) {

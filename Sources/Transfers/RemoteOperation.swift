@@ -14,6 +14,8 @@ final class RemoteOperation: Identifiable, Sendable {
         case download(URL)
         case upload(URL)
         case preview
+        case web(Data)
+        case denied(String)
         case reject
     }
 
@@ -26,6 +28,7 @@ final class RemoteOperation: Identifiable, Sendable {
 
     let id = UUID()
     let offer: OperationOffer
+    let query: WebAgentQuery?
     let updates: AsyncStream<Update>
     private let update: AsyncStream<Update>.Continuation
     private let choices: AsyncStream<Decision>
@@ -33,7 +36,8 @@ final class RemoteOperation: Identifiable, Sendable {
     private let cancellation: AsyncStream<Void>
     private let cancelSignal: AsyncStream<Void>.Continuation
 
-    private init(offer: OperationOffer) {
+    init(offer: OperationOffer, query: WebAgentQuery? = nil) {
+        self.query = query
         self.offer = offer
         (choices, choice) = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(1))
         (updates, update) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8))
@@ -53,7 +57,22 @@ final class RemoteOperation: Identifiable, Sendable {
         do {
             let offer = try JSONDecoder().decode(OperationOffer.self, from: initial.payload)
             try TransferPath.validateName(offer.name)
-            let operation = RemoteOperation(offer: offer)
+            var query: WebAgentQuery?
+            if offer.action == .web {
+                guard WebAgentQuery.commands.contains(offer.displayName) else { throw ErhuError.invalidFrame }
+                try await stream.send(.accept)
+                var data = Data()
+                while true {
+                    let frame = try await stream.next()
+                    if frame.kind == .done && frame.payload.isEmpty { break }
+                    guard frame.kind == .data, !frame.payload.isEmpty, data.count + frame.payload.count <= 65536
+                    else { throw ErhuError.invalidFrame }
+                    data.append(frame.payload)
+                }
+                query = try JSONDecoder().decode(WebAgentQuery.self, from: data)
+                guard query?.cmd == offer.displayName else { throw ErhuError.invalidFrame }
+            }
+            let operation = RemoteOperation(offer: offer, query: query)
             report(operation)
             await operation.run(on: stream)
         } catch {
@@ -76,6 +95,10 @@ final class RemoteOperation: Identifiable, Sendable {
                 }
                 defer { tasks.cancelAll() }
                 return try await tasks.next() ?? .reject
+            }
+            if case .denied(let reason) = decision {
+                try await stream.send(.operationError, Data(reason.utf8), finish: true)
+                return
             }
             if case .reject = decision {
                 try await stream.send(.operationError, Data("Declined by user".utf8), finish: true)
@@ -106,6 +129,13 @@ final class RemoteOperation: Identifiable, Sendable {
     @available(macOS 26, iOS 26, *)
     private func process(_ decision: Decision, on stream: ErhuOperationStream) async throws -> String? {
         switch (offer.action, decision) {
+        case (.web, .web(let data)):
+            guard data.count <= 16 << 20 else { throw ErhuError.invalidFrame }
+            for offset in stride(from: 0, to: data.count, by: ErhuFrame.maxPayload) {
+                try await stream.send(.data, data.subdata(in: offset..<min(data.count, offset + ErhuFrame.maxPayload)))
+            }
+            try await stream.send(.done, finish: true)
+            return nil
         case (.get, .download(let folder)):
             try await FileTransfer.download(offer.name, into: folder, from: stream) { [update] in
                 update.yield(.progress($0))

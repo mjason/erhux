@@ -36,6 +36,7 @@ struct VoiceRecordButton: View {
     private var processing: Bool { phase == .finishing || (phase == .refining && !voice.canAppend) }
     private var recording: Bool { phase == .recording }
     private var title: String {
+        if !supplement && voice.panelVisible { return String(localized: "Start Recording") }
         if recording { return String(localized: "Stop Recording") }
         if phase == .refining && !voice.canAppend { return String(localized: "Refining text…") }
         if phase == .finishing { return String(localized: "Finishing transcription…") }
@@ -153,7 +154,15 @@ struct VoiceLayer: View {
         ZStack {
             if voice.panelVisible {
                 Color.black.opacity(0.45).ignoresSafeArea().onTapGesture {}
-                panel.padding(12)
+                #if os(iOS)
+                GeometryReader { bounds in
+                    panel(width: 648, editorHeight: 148, compact: bounds.size.height < 400)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                #else
+                panel(width: 536, editorHeight: 180).padding(12)
+                #endif
             }
             #if os(macOS)
             if voice.busy && !voice.panelVisible {
@@ -174,8 +183,8 @@ struct VoiceLayer: View {
         #endif
     }
 
-    private var panel: some View {
-        VStack(spacing: 12) {
+    private func panel(width: CGFloat, editorHeight: CGFloat, compact: Bool = false) -> some View {
+        VStack(spacing: compact ? 6 : 12) {
             HStack(spacing: 10) {
                 Image(systemName: "waveform").font(.title3)
                     .foregroundStyle(WorkspaceTheme.accent)
@@ -192,7 +201,7 @@ struct VoiceLayer: View {
                 if voice.phase == .refining {
                     Button("Use Original", action: voice.useOriginal).workspaceButtonStyle()
                 } else {
-                    if !voice.busy && (voice.canEditByVoice || !voice.library.snippets.isEmpty) {
+                    if !voice.busy && (voice.canEditByVoice || !voice.library.snippets.isEmpty || session != nil) {
                         draftTools
                     }
                     if voice.original != nil && !voice.busy {
@@ -222,7 +231,7 @@ struct VoiceLayer: View {
                         VoiceEditor(voice: voice).id(voice.editorRevision)
                     }
                 }
-                .frame(minHeight: 52, idealHeight: 148, maxHeight: 180)
+                .frame(minHeight: 52, idealHeight: 148, maxHeight: editorHeight)
                 HStack {
                     if voice.target == nil { Text("Tryout · Copy Only") }
                     else if voice.target == session?.voiceTarget, let target = voice.target {
@@ -241,10 +250,18 @@ struct VoiceLayer: View {
             if let message = voice.message {
                 HStack {
                     Text(message).font(.caption).foregroundStyle(.orange)
+                    #if os(iOS)
+                    Spacer(minLength: 0)
+                    #endif
                     if voice.retryText != nil && voice.canRetry && !voice.busy {
-                        Button("Retry Cleanup", action: voice.retryCleanup).workspaceButtonStyle()
+                        Button("Retry Cleanup", action: voice.retryCleanup)
+                            .workspaceButtonStyle()
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
+                #if os(iOS)
+                .frame(minHeight: 36) // Keep the editor in place when typing removes Retry Cleanup.
+                #endif
             } else if voice.insertion != voice.text {
                 Text("Insert replaces line breaks and tabs with spaces and removes control characters. Copy keeps the original text.").font(.caption)
             }
@@ -259,9 +276,14 @@ struct VoiceLayer: View {
                     HStack {
                         recordingControl
                         Spacer(minLength: 0)
+                        #if os(macOS)
                         copyButton
+                        #endif
                     }
                     HStack(spacing: 8) {
+                        #if os(iOS)
+                        copyButton
+                        #endif
                         Spacer(minLength: 0)
                         insertButtons
                     }
@@ -274,8 +296,9 @@ struct VoiceLayer: View {
             .controlSize(.regular)
             #endif
         }
-        .padding(16)
-        .frame(maxWidth: 536)
+        .padding(.horizontal, 16)
+        .padding(.vertical, compact ? 10 : 16)
+        .frame(maxWidth: width)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
         .onAppear { voice.refreshKey() }
         .shadow(color: .black.opacity(0.32), radius: 26, y: 12)
@@ -353,6 +376,14 @@ struct VoiceLayer: View {
 
     private var draftTools: some View {
         Menu {
+            if let session {
+                Button("Add to Follow-up Queue", systemImage: "text.badge.plus") {
+                    guard voice.canInsert(into: session.voiceTarget), let target = session.voiceTarget else { return }
+                    session.followUps.append(voice.text, to: target)
+                    voice.confirmEdits()
+                    voice.discard()
+                }.disabled(!voice.canInsert(into: session.voiceTarget))
+            }
             if voice.canEditByVoice {
                 Section(voice.selection.length > 0 ? String(localized: "Send Selection to DeepSeek") : String(localized: "Send Entire Draft to DeepSeek")) {
                     ForEach(VoiceTransform.allCases, id: \.self) { action in

@@ -132,7 +132,7 @@ extension ReviewStore {
         let target = action.destination(name)
         guard canManageFiles, !saving, ReviewNode.validName(name), target.validPath,
               action.source?.validPath != false, action.source?.contains(target.id) != true else { return }
-        if tabs.contains(where: { $0.port == 0 && target.contains($0.path) }) {
+        if (workspace?.all ?? [self]).contains(where: { group in group.tabs.contains { $0.port == 0 && target.contains($0.path) } }) {
             error = String(localized: "Close the tabs at the destination or choose another name.")
             return
         }
@@ -149,7 +149,12 @@ extension ReviewStore {
         }
         let moving = action.operation == "move" ? action.source : nil
         let reload = port == 0 && moving?.contains(file) == true && !editing
-        if let moving { didMove(moving, to: target.id) }
+        if let moving {
+            for group in workspace?.all ?? [self] {
+                group.didMove(moving, to: target.id)
+                if group !== self, group.port == 0, target.contains(group.file), !group.editing { group.show(group.mode) }
+            }
+        }
         if case .paste(let item, _) = action, item.cut { clipboard = nil }
         if case .create(_, true) = action { expanded.insert(target.id) }
         var parent = target.parent
@@ -173,6 +178,38 @@ struct ReviewFileActions: View {
 
     var body: some View {
         let folder = row.map { $0.dir ? $0.id : $0.parent } ?? ""
+        if let project = store.workspace, store.base != "last" {
+            Section {
+                if store.project?.canTransfer == true {
+                    if let row {
+                        Button("Download…", systemImage: "arrow.down.circle") {
+                            project.transfer.choose(.download(row.id), in: store)
+                        }
+                    }
+                    if row?.dir != false {
+                        Button("Upload…", systemImage: "arrow.up.circle") {
+                            project.transfer.choose(.upload(folder), in: store)
+                        }
+                    }
+                }
+                if let row, let desk = project.desk, let session = desk.session, let target = session.voiceTarget {
+                    Button("Insert Path in Terminal", systemImage: "terminal") {
+                        guard desk.session === session, session.voiceTarget == target, let path = store.project?.absolutePath(for: row.id),
+                              !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return }
+                        let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
+                        session.terminal.pasteText("'\(escaped)' ")
+                        desk.terminal()
+                    }
+                }
+                if let row, store.project?.canPreview == true,
+                   row.dir || ["html", "htm"].contains((row.name as NSString).pathExtension.lowercased()) {
+                    Button("Preview Site", systemImage: "globe") {
+                        let group = project.openFile(row.dir ? row.id + "/index.html" : row.id, diff: false)
+                        if !group.editing { group.show(.preview) }
+                    }
+                }
+            }
+        }
         if store.canManageFiles {
             if row?.dir != false {
                 Section {

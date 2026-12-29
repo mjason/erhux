@@ -109,7 +109,8 @@ final class VoiceInput {
 
     var busy: Bool { phase == .recording || phase == .finishing || phase == .refining }
     var panelVisible: Bool { phase == .editing || phase == .refining || (busy && previous == .editing) }
-    var insertion: String {
+    var insertion: String { Self.clean(text) }
+    nonisolated static func clean(_ text: String) -> String {
         // The transcript itself must never contain Return, Tab or escape sequences.
         var value = ""
         for scalar in text.unicodeScalars {
@@ -136,6 +137,14 @@ final class VoiceInput {
         confirmEdits()
         send(bytes[...])
         discard()
+    }
+
+    func continueDraft(_ draft: String, in current: VoiceTarget) {
+        guard phase == .idle, !draft.isEmpty else { return }
+        target = current
+        text = draft
+        selection = NSRange(location: draft.utf16.count, length: 0)
+        phase = .minimized
     }
 
     func tryVoice() {

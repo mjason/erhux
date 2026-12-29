@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 #if os(macOS)
 import AppKit
 import Sparkle
@@ -16,6 +17,9 @@ struct TerminalDestination: Codable, Hashable {
 
 @main
 struct ErhuXApp: App {
+    init() {
+        UNUserNotificationCenter.current().delegate = TaskNotifications.shared
+    }
     @State private var catalog = ServerCatalog()
     #if os(macOS)
     private let updaterController = SPUStandardUpdaterController(
@@ -40,6 +44,7 @@ struct ErhuXApp: App {
             }
             ServerCommands(catalog: catalog)
             TerminalTabCommands()
+            WorkbenchCommands()
         }
 
         Settings {
@@ -52,6 +57,17 @@ struct ErhuXApp: App {
             WorkspaceView()
                 .environment(catalog)
         }
+        .commands { TerminalTabCommands(); WorkbenchCommands() }
+        #endif
+        WindowGroup("Code Review", id: WorkspaceWindow.scene, for: UUID.self) { $window in
+            #if os(macOS)
+            WorkspaceWindowView(id: window).frame(minWidth: 340, minHeight: 270)
+            #else
+            NavigationStack { WorkspaceWindowView(id: window).navigationBarTitleDisplayMode(.inline) }
+            #endif
+        }
+        #if os(macOS)
+        .defaultSize(width: 800, height: 620).windowToolbarStyle(.unifiedCompact)
         #endif
     }
 }
@@ -97,6 +113,8 @@ private struct ServerCommands: Commands {
         }
     }
 }
+
+#endif
 
 struct TerminalTabContext {
     let session: TerminalSession
@@ -170,6 +188,7 @@ enum TerminalTabShortcut: Equatable {
     case number(Int)
     case previous, next
 
+    #if os(macOS)
     init?(event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers == .command, let key = event.charactersIgnoringModifiers, key.count == 1,
@@ -185,6 +204,8 @@ enum TerminalTabShortcut: Equatable {
             return nil
         }
     }
+
+    #endif
 
     func tabID(in snapshot: NativeStatusSnapshot) -> UInt64? {
         let tabs = snapshot.tabs
@@ -204,4 +225,3 @@ enum TerminalTabShortcut: Equatable {
         }
     }
 }
-#endif

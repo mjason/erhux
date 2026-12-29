@@ -30,7 +30,7 @@ enum TerminalLinkResolver {
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
             if scheme == "http" || scheme == "https" {
                 if let host = url.host?.lowercased(),
-                   host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0",
+                   host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" || host == "0.0.0.0",
                    let port = resolvedPort(for: url) {
                     let path = normalizedPathAndQuery(for: url)
                     return .localPort(port: port, path: path, original: url)
@@ -120,9 +120,9 @@ enum TerminalLinkResolver {
     }
 
     private static func normalizedPathAndQuery(for url: URL) -> String {
-        var result = url.path.isEmpty ? "/" : url.path
-        if let query = url.query, !query.isEmpty { result += "?\(query)" }
-        if let fragment = url.fragment, !fragment.isEmpty { result += "#\(fragment)" }
+        var result = url.path.isEmpty ? "/" : url.path(percentEncoded: true)
+        if let query = url.query(percentEncoded: true), !query.isEmpty { result += "?\(query)" }
+        if let fragment = url.fragment(percentEncoded: true), !fragment.isEmpty { result += "#\(fragment)" }
         return result
     }
 

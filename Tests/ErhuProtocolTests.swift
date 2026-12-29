@@ -155,16 +155,21 @@ final class ErhuProtocolTests: XCTestCase {
         let legacy = ErhuFrame.attach(token: token, size: grid, name: "main")
         let attach = ErhuFrame.attach(token: token, size: grid, name: "main", capabilities: [.nativeUI, .inputMethod])
         XCTAssertEqual(attach.kind.rawValue, 27)
-        XCTAssertEqual(attach.payload, Data([0, 0, 0, 0x3B]) + legacy.payload)
+        XCTAssertEqual(attach.payload, Data([0, 0, 0, 0xFB]) + legacy.payload)
 
         let id = Data(0..<16)
         let resume = ErhuFrame.attach(token: token, size: grid, name: "main",
                                       capabilities: [.nativeUI, .sessionResume], resumeID: id)
         XCTAssertEqual(resume.kind, .resume)
-        XCTAssertEqual(resume.payload, Data([0, 0, 0, 0x3D]) + id + legacy.payload)
+        XCTAssertEqual(resume.payload, Data([0, 0, 0, 0xFD]) + id + legacy.payload)
         XCTAssertEqual(grid.encoded, Data([0, 100, 0, 40]))
         XCTAssertEqual(ErhuFrame.takeover(id: 42, grid: grid).payload, Data([0, 0, 0, 42]) + grid.encoded)
 
+        let move = TerminalTabAction.move(anchor: 9, after: true).frame(requestID: 42, epoch: 1, tab: 3)
+        XCTAssertEqual(move?.kind.rawValue, 37)
+        XCTAssertEqual(move?.payload, ErhuFrame.selectTab(requestID: 42, epoch: 1, tabID: 3).payload + Data([0,0,0,0,0,0,0,9,1]))
+        XCTAssertNil(TerminalTabAction.rename("a\nb").frame(requestID: 42, epoch: 1, tab: 3))
+        XCTAssertNil(TerminalTabAction.move(anchor: 3, after: false).frame(requestID: 42, epoch: 1, tab: 3))
         let selection = ErhuFrame.selectTab(requestID: 42, epoch: 1, tabID: 3)
         XCTAssertEqual(selection.encoded, Data([
             30, 0, 0, 0, 20, 0, 0, 0, 42,
